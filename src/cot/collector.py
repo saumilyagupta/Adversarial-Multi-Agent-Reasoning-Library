@@ -1,8 +1,9 @@
 """COTCollector - captures pipeline execution data for COT generation."""
 
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple, Callable
 from dataclasses import dataclass, field
+import re
 
 import sys
 import os
@@ -18,15 +19,73 @@ from cot.utils import (
 )
 
 
+def extract_verdict_from_text(text: str) -> Optional[str]:
+    """
+    Extract root cause verdict (C1-C8) from response text.
+    
+    Args:
+        text: Response text to parse
+        
+    Returns:
+        Root cause label like "C3" or None
+    """
+    if not text:
+        return None
+    
+    # Try boxed format: \boxed{C3}
+    boxed = re.search(r'\\boxed\{[Cc]([1-8])\}', text)
+    if boxed:
+        return f"C{boxed.group(1)}"
+    
+    # Try JSON format: "final_verdict": "C3"
+    json_verdict = re.search(r'"final_verdict"\s*:\s*"[Cc]([1-8])"', text)
+    if json_verdict:
+        return f"C{json_verdict.group(1)}"
+    
+    # Try simple format at end
+    simple = re.search(r'\b[Cc]([1-8])\b', text)
+    if simple:
+        return f"C{simple.group(1)}"
+    
+    return None
+
+
+def validate_prediction(predicted: Optional[str], ground_truth: List[str]) -> Tuple[bool, str]:
+    """
+    Validate predicted verdict against ground truth.
+    
+    Args:
+        predicted: Predicted root cause
+        ground_truth: List of correct root causes
+        
+    Returns:
+        Tuple of (is_correct, validation_message)
+    """
+    if not predicted:
+        return False, "No verdict extracted"
+    if not ground_truth:
+        return False, "No ground truth available"
+    
+    is_correct = predicted in ground_truth
+    if is_correct:
+        return True, f"CORRECT: {predicted} in {ground_truth}"
+    else:
+        return False, f"INCORRECT: {predicted} not in {ground_truth}"
+
+
 @dataclass
 class COTRecord:
-    """A single COT record capturing full deliberation."""
+    """A single COT record capturing full deliberation with ground truth validation."""
     id: str
     query: str
     timestamp: str
     agents: List[Dict[str, Any]] = field(default_factory=list)
     critiques: List[Dict[str, Any]] = field(default_factory=list)
     judge_verdict: Optional[Dict[str, Any]] = None
+    ground_truth: List[str] = field(default_factory=list)  # Ground truth root causes e.g. ["C3"]
+    predicted_verdict: Optional[str] = None  # Extracted verdict e.g. "C3"
+    is_correct: Optional[bool] = None  # Whether prediction matches ground truth
+    validation_message: str = ""  # Validation details
     metadata: Dict[str, Any] = field(default_factory=dict)
     
     def to_dict(self) -> Dict[str, Any]:
@@ -38,6 +97,10 @@ class COTRecord:
             "agents": self.agents,
             "critiques": self.critiques,
             "judge_verdict": self.judge_verdict,
+            "ground_truth": self.ground_truth,
+            "predicted_verdict": self.predicted_verdict,
+            "is_correct": self.is_correct,
+            "validation_message": self.validation_message,
             "metadata": self.metadata,
         }
 
@@ -176,6 +239,81 @@ class COTCollector:
         
         return record
     
+    def _build_dynamic_prompt_vars(
+        self,
+        agents: List,
+        level_1_results: InferenceResults,
+        argument_result: ArgumentResult,
+    ) -> Dict[str, Any]:
+        """
+        Build dynamic prompt variables for the judge based on collected data.
+        
+        Args:
+            agents: List of Agent objects
+            level_1_results: Results from phase 1
+            argument_result: Results from argumentation phase
+            
+        Returns:
+            Dictionary of variables for dynamic prompt substitution
+        """
+        # Build agent verdicts summary
+        agent_verdicts = []
+        for result in level_1_results.results:
+            summary = result.answer[:200] + "..." if len(result.answer) > 200 else result.answer
+            agent_verdicts.append(f"- {result.agent}: {summary}")
+        
+        # Build critiques summary
+        critiques = []
+        for arg in argument_result.arguments[:5]:  # Top 5 critiques
+            critique_text = arg.critique[:150] + "..." if len(arg.critique) > 150 else arg.critique
+            critiques.append(f"- [{arg.severity.upper()}] {arg.critic_agent} → {arg.target_agent}: {critique_text}")
+        
+        return {
+            "agent_count": len(agents),
+            "critique_count": len(argument_result.arguments),
+            "agent_names": ", ".join([a.name for a in agents]),
+            "agent_verdicts_summary": "\n".join(agent_verdicts) if agent_verdicts else "No verdicts collected",
+            "critiques_summary": "\n".join(critiques) if critiques else "No critiques generated",
+        }
+
+    def set_ground_truth(self, ground_truth: List[str]) -> None:
+        """
+        Set ground truth for the current record.
+        
+        Args:
+            ground_truth: List of correct root causes e.g. ["C3"]
+        """
+        if not self._current_record:
+            raise ValueError("Must call start_collection() first")
+        self._current_record.ground_truth = ground_truth
+    
+    def validate_and_store_verdict(self, judge_response: str) -> Tuple[bool, str]:
+        """
+        Extract verdict from judge response and validate against ground truth.
+        
+        Args:
+            judge_response: The judge's response text
+            
+        Returns:
+            Tuple of (is_correct, validation_message)
+        """
+        if not self._current_record:
+            raise ValueError("Must call start_collection() first")
+        
+        # Extract verdict
+        predicted = extract_verdict_from_text(judge_response)
+        self._current_record.predicted_verdict = predicted
+        
+        # Validate
+        is_correct, message = validate_prediction(
+            predicted, 
+            self._current_record.ground_truth
+        )
+        self._current_record.is_correct = is_correct
+        self._current_record.validation_message = message
+        
+        return is_correct, message
+
     def run(
         self,
         agents: List,
@@ -183,6 +321,8 @@ class COTCollector:
         argument_instruction: str,
         judge,
         verbose: bool = False,
+        dynamic_prompt_vars: Optional[Dict[str, Any]] = None,
+        ground_truth: Optional[List[str]] = None,
     ) -> InferenceResults:
         """
         Run the full pipeline and collect data.
@@ -193,12 +333,20 @@ class COTCollector:
             argument_instruction: Instructions for argumentation phase
             judge: Judge Agent object
             verbose: Print progress
+            dynamic_prompt_vars: Optional custom dynamic prompt variables for judge.
+                                 If None and judge has dynamic_prompt enabled, 
+                                 vars are auto-generated from collected data.
+            ground_truth: Optional list of correct root causes for validation
             
         Returns:
             Final judge results
         """
         # Start collection
         self.start_collection(query)
+        
+        # Set ground truth if provided
+        if ground_truth:
+            self.set_ground_truth(ground_truth)
         
         try:
             # Phase 1: Independent answers
@@ -225,8 +373,25 @@ class COTCollector:
             if verbose:
                 print("[COT] Phase 3: Collecting judge verdict...")
             
-            final_results = infer([judge], argument, verbose=verbose)
+            # Build dynamic prompt vars if judge supports it and none provided
+            judge_dynamic_vars = dynamic_prompt_vars
+            if judge_dynamic_vars is None and hasattr(judge, 'has_dynamic_prompt') and judge.has_dynamic_prompt:
+                judge_dynamic_vars = self._build_dynamic_prompt_vars(
+                    agents, level_1_results, argument_result
+                )
+                if verbose:
+                    print("[COT] Auto-generated dynamic prompt variables for judge")
+            
+            final_results = infer([judge], argument, verbose=verbose, dynamic_prompt_vars=judge_dynamic_vars)
             self.add_judge_verdict(final_results)
+            
+            # Validate verdict if ground truth was provided
+            if ground_truth and final_results.results:
+                judge_answer = final_results.results[0].answer
+                is_correct, msg = self.validate_and_store_verdict(judge_answer)
+                if verbose:
+                    status = "✓" if is_correct else "✗"
+                    print(f"[COT] Validation: {status} {msg}")
             
             # Finish collection
             self.finish_collection()
@@ -251,6 +416,36 @@ class COTCollector:
         """Get the most recent record."""
         return self._records[-1] if self._records else None
     
+    def get_correct_records(self) -> List[COTRecord]:
+        """Get only records where the verdict was correct."""
+        return [r for r in self._records if r.is_correct is True]
+    
+    def get_incorrect_records(self) -> List[COTRecord]:
+        """Get only records where the verdict was incorrect."""
+        return [r for r in self._records if r.is_correct is False]
+    
+    def get_accuracy_stats(self) -> Dict[str, Any]:
+        """
+        Get accuracy statistics for all records with ground truth.
+        
+        Returns:
+            Dictionary with accuracy metrics
+        """
+        validated = [r for r in self._records if r.is_correct is not None]
+        if not validated:
+            return {"total": 0, "validated": 0, "correct": 0, "accuracy": 0.0}
+        
+        correct = sum(1 for r in validated if r.is_correct)
+        
+        return {
+            "total": len(self._records),
+            "validated": len(validated),
+            "correct": correct,
+            "incorrect": len(validated) - correct,
+            "accuracy": correct / len(validated) if validated else 0.0,
+            "accuracy_pct": f"{100 * correct / len(validated):.2f}%" if validated else "N/A",
+        }
+    
     def clear(self) -> None:
         """Clear all records."""
         self._records = []
@@ -258,4 +453,5 @@ class COTCollector:
     
     def __len__(self) -> int:
         return len(self._records)
+
 

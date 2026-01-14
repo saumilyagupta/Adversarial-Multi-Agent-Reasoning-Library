@@ -119,3 +119,4 @@ class Verdict(BaseModel):
         description="IDs of agents whose answers contributed to the verdict"
     )
 
+

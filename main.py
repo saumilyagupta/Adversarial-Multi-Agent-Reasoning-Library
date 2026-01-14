@@ -177,11 +177,25 @@ Principles:
 
 Produce a final answer that is better than any individual response."""
 
+# Dynamic prompt template for the judge - appended to base prompt at runtime
+# Use {placeholder} syntax for variables that will be filled in during inference
+JUDGE_PROMPT_TEMPLATE = """
+## Current Deliberation Context
+- Number of participating agents: {agent_count}
+- Total critiques generated: {critique_count}
+- Agents involved: {agent_names}
+
+## Summary of Arguments
+{arguments_summary}
+"""
+
 JUDGE = Agent(
     prompt=JUDGE_PROMPT,
     llm_params=LLM_PARAMS,
     agenttype='judge',
-    name="judge"
+    name="judge",
+    dynamic_prompt=True,
+    dynamic_prompt_template=JUDGE_PROMPT_TEMPLATE  # Addon prompt that changes each time Judge is called
 )
 
 
@@ -248,7 +262,18 @@ Consider technical, business, and organizational factors."""
     print("PHASE 3: Final Judgment")
     print("-" * 70)
     
-    final_answer = infer([JUDGE], argument_level, verbose=True)
+    # Prepare dynamic prompt variables for the judge
+    dynamic_vars = {
+        "agent_count": len(AGENTS),
+        "critique_count": len(arg_result.arguments),
+        "agent_names": ", ".join([a.name for a in AGENTS]),
+        "arguments_summary": "\n".join([
+            f"- {arg.critic_agent} critiqued {arg.target_agent}: {arg.critique[:100]}..."
+            for arg in arg_result.arguments[:5]  # Show first 5 critiques
+        ]) if arg_result.arguments else "No critiques generated"
+    }
+    
+    final_answer = infer([JUDGE], argument_level, verbose=True, dynamic_prompt_vars=dynamic_vars)
     
     # =========================================================================
     # FINAL OUTPUT
