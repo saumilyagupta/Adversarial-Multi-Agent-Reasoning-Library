@@ -50,6 +50,8 @@ class Agent:
         chunk_size: int = 1000,
         chunk_overlap: int = 200,
         rag_k: int = 5,
+        dynamic_prompt: bool = False,
+        dynamic_prompt_template: Optional[str] = None,
     ):
         """
         Initialize agent.
@@ -65,6 +67,8 @@ class Agent:
             chunk_size: Size of text chunks for RAG
             chunk_overlap: Overlap between chunks
             rag_k: Number of RAG results to retrieve
+            dynamic_prompt: Enable dynamic prompt template feature
+            dynamic_prompt_template: Template string with {placeholder} syntax for runtime substitution
         """
         # Generate agent ID
         Agent._agent_counter += 1
@@ -72,6 +76,10 @@ class Agent:
         self.prompt = prompt
         self.agenttype = agenttype
         self.rag_k = rag_k
+        
+        # Dynamic prompt configuration
+        self._dynamic_prompt_enabled = dynamic_prompt
+        self._dynamic_prompt_template = dynamic_prompt_template
         
         # Initialize LLM
         self._llm = LLM(
@@ -156,14 +164,61 @@ class Agent:
         
         return "\n".join(context_parts), sources
     
+    def set_dynamic_prompt(self, template: str) -> None:
+        """
+        Set or update the dynamic prompt template at runtime.
+        
+        Args:
+            template: Template string with {placeholder} syntax
+        """
+        self._dynamic_prompt_template = template
+        self._dynamic_prompt_enabled = True
+    
+    def format_dynamic_prompt(self, **kwargs) -> str:
+        """
+        Format the dynamic prompt template with provided variables.
+        
+        Args:
+            **kwargs: Variables to substitute in the template
+            
+        Returns:
+            Formatted dynamic prompt string, or empty string if disabled/no template
+        """
+        if not self._dynamic_prompt_enabled or not self._dynamic_prompt_template:
+            return ""
+        
+        try:
+            return self._dynamic_prompt_template.format(**kwargs)
+        except KeyError as e:
+            print(f"Warning: Missing dynamic prompt variable: {e}")
+            # Return template with unfilled placeholders if some are missing
+            return self._dynamic_prompt_template.format_map(
+                {**{k: f"{{{k}}}" for k in self._get_template_placeholders()}, **kwargs}
+            )
+    
+    def _get_template_placeholders(self) -> list[str]:
+        """Extract placeholder names from the dynamic prompt template."""
+        import re
+        if not self._dynamic_prompt_template:
+            return []
+        return re.findall(r'\{(\w+)\}', self._dynamic_prompt_template)
+    
     def _build_messages(
         self,
         query: str,
-        additional_context: str = ""
+        additional_context: str = "",
+        dynamic_prompt_vars: Optional[dict] = None,
     ) -> list[dict]:
-        """Build chat messages with memory and RAG context."""
+        """Build chat messages with memory, RAG context, and dynamic prompt."""
         # Start with base prompt
         system_parts = [self.prompt]
+        
+        # Add dynamic prompt if enabled and variables provided
+        if self._dynamic_prompt_enabled and self._dynamic_prompt_template:
+            vars_dict = dynamic_prompt_vars or {}
+            formatted_dynamic = self.format_dynamic_prompt(**vars_dict)
+            if formatted_dynamic:
+                system_parts.append(formatted_dynamic)
         
         # Add memory context
         memory_ctx = self._get_memory_context()
@@ -203,6 +258,7 @@ Respond with a JSON object:
         query: str,
         additional_context: str = "",
         store_in_memory: bool = True,
+        dynamic_prompt_vars: Optional[dict] = None,
     ) -> dict:
         """
         Ask the agent a question.
@@ -211,11 +267,12 @@ Respond with a JSON object:
             query: The question to ask
             additional_context: Additional context to include
             store_in_memory: Whether to store Q&A in memory
+            dynamic_prompt_vars: Variables to substitute in the dynamic prompt template
             
         Returns:
             Dict with answer, confidence, reasoning, sources
         """
-        messages = self._build_messages(query, additional_context)
+        messages = self._build_messages(query, additional_context, dynamic_prompt_vars)
         
         # Call LLM
         response = self._llm.infer(messages)
@@ -293,6 +350,12 @@ Respond with a JSON object:
         """Check if agent has RAG enabled."""
         return self._rag_store is not None
     
+    @property
+    def has_dynamic_prompt(self) -> bool:
+        """Check if agent has dynamic prompt enabled."""
+        return self._dynamic_prompt_enabled and self._dynamic_prompt_template is not None
+    
     def __repr__(self) -> str:
-        return f"Agent(name='{self.name}', type='{self.agenttype}', memory={self.has_memory}, rag={self.has_rag})"
+        return f"Agent(name='{self.name}', type='{self.agenttype}', memory={self.has_memory}, rag={self.has_rag}, dynamic_prompt={self.has_dynamic_prompt})"
+
 

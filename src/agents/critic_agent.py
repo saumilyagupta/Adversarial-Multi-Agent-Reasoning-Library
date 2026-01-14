@@ -268,3 +268,4 @@ def create_critic_panel(
         ),
     ]
 
+
