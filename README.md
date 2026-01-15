@@ -307,13 +307,9 @@ agent = Agent(
 )
 ```
 
-## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
 
-## License
 
-[Add your license here]
 
 ## Citation
 
@@ -322,15 +318,12 @@ If you use this library in your research, please cite:
 ```bibtex
 @software{adversarial_agents,
   title = {Adversarial Multi-Agent Reasoning Library},
-  author = {Your Name},
-  year = {2024},
-  url = {https://github.com/yourusername/talecom_AI}
+  author = {Saumilya Gupta},
+  year = {2025},
+  url = {https://github.com/saumilyagupta/Adversarial-Multi-Agent-Reasoning-Library.git}
 }
 ```
 
-## Acknowledgments
 
-- Inspired by debate-style alignment and reviewer-author workflows
-- Built on OpenAI-compatible APIs and FAISS vector storage
 
 
