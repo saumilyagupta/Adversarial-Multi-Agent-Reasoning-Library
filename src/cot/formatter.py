@@ -247,3 +247,4 @@ class COTFormatter:
             "training_example": COTFormatter.to_training_example(record).to_dict(),
         }
 
+

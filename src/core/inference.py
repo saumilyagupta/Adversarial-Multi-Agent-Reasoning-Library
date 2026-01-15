@@ -1,6 +1,6 @@
 """Inference functions for running agents."""
 
-from typing import Union
+from typing import Union, Optional
 from dataclasses import dataclass, field
 
 
@@ -77,6 +77,7 @@ def infer(
     query: Union[str, "InferenceResults", "ArgumentResult"],
     additional_context: str = "",
     verbose: bool = False,
+    dynamic_prompt_vars: Optional[dict] = None,
 ) -> InferenceResults:
     """
     Run inference on multiple agents.
@@ -86,6 +87,7 @@ def infer(
         query: Either a string query, or results from previous phase
         additional_context: Additional context to inject
         verbose: Print progress
+        dynamic_prompt_vars: Variables to substitute in agents' dynamic prompt templates
         
     Returns:
         InferenceResults containing all agent responses
@@ -94,6 +96,13 @@ def infer(
         results = infer([AGENT_1, AGENT_2], "What should we do?")
         print(results[0].answer)
         print(results["agent_1"].confidence)
+        
+        # With dynamic prompt variables:
+        results = infer(
+            [JUDGE], 
+            argument_results,
+            dynamic_prompt_vars={"critique_count": 5, "arguments_summary": "..."}
+        )
     """
     # Handle different input types
     if isinstance(query, str):
@@ -118,7 +127,11 @@ def infer(
             print(f"[{agent.name}] Processing query...")
         
         try:
-            response = agent.ask(query_str, additional_context=context)
+            response = agent.ask(
+                query_str, 
+                additional_context=context,
+                dynamic_prompt_vars=dynamic_prompt_vars,
+            )
             
             result = InferenceResult(
                 agent=response.get("agent", agent.name),
@@ -146,4 +159,5 @@ def infer(
             ))
     
     return results
+
 

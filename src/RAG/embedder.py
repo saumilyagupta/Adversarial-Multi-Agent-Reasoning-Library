@@ -134,3 +134,4 @@ class Embedder:
         # Cosine similarity
         return float(np.dot(emb1, emb2))
 
+
