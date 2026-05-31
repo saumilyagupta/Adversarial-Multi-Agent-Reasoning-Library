@@ -51,53 +51,33 @@ pip install -r requirements.txt
 ### Basic Usage
 
 ```python
-from src.core import Agent, infer, Argument
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+from amar.core.inference import infer
+from amar.core.argument import run_argument
 
-# Configuration
-LLM_PARAMS = {
-    "modelName": "Qwen/Qwen2.5-7B-Instruct",
-    "url": "http://127.0.0.1:8010/v1",
-    "apiKey": "EMPTY"
-}
+provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
+                          base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
 
-# Create agents
-AGENT_1 = Agent(
-    prompt="You are a conservative analyst...",
-    source_files=["docs/report.pdf"],  # Optional RAG
-    llm_params=LLM_PARAMS,
-    memory=True  # Enable conversation memory
-)
+agents = [
+    Agent(prompt="You are a conservative analyst.", provider=provider, name="cons"),
+    Agent(prompt="You are an optimistic strategist.", provider=provider, name="opt"),
+]
 
-AGENT_2 = Agent(
-    prompt="You are an optimistic strategist...",
-    llm_params=LLM_PARAMS,
-    memory=True
-)
-
-AGENTS = [AGENT_1, AGENT_2]
-
-# Phase 1: Independent answers
-query = "Should we migrate to microservices?"
-level_1_results = infer(AGENTS, query)
-
-# Phase 2: Argumentation
-ARGUMENT_INSTRUCTION = "Critique each other's answers..."
-argument_level = Argument(ARGUMENT_INSTRUCTION, AGENTS, level_1_results)
-
-# Phase 3: Judge evaluation
-JUDGE = Agent(
-    prompt="You are the final judge...",
-    llm_params=LLM_PARAMS,
-    agenttype='judge'
-)
-
-final_answer = infer([JUDGE], argument_level)
-print(final_answer[0].answer)
+answers = infer(agents, "Should we migrate to microservices?", seed=0)
+critiques = run_argument(agents, answers, seed=0)
+print(answers.best().raw_answer)
 ```
 
 ### With RAG Sources
 
 ```python
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+
+provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
+                          base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
+
 # Agent with document sources
 agent = Agent(
     prompt="You are a domain expert...",
@@ -106,59 +86,39 @@ agent = Agent(
         "docs/case_studies.txt",
         "docs/notes.md"
     ],
-    llm_params=LLM_PARAMS,
-    memory=True
-)
-```
-
-### With Shared Memory
-
-```python
-from src.core import SharedMemory
-
-# Create shared memory pool
-shared = SharedMemory()
-
-agent_1 = Agent(
-    prompt="You are a researcher...",
-    llm_params=LLM_PARAMS,
-    shared_memory=shared  # Agents share memory
-)
-
-agent_2 = Agent(
-    prompt="You are a reviewer...",
-    llm_params=LLM_PARAMS,
-    shared_memory=shared  # Same shared memory
+    provider=provider,
 )
 ```
 
 ## Project Structure
 
 ```
-talecom_AI/
+amar/
 ├── main.py                    # Main pipeline example
-├── generate_cot_data.py      # COT data generation example
 ├── requirements.txt           # Dependencies
 ├── README.md                  # This file
-└── src/
-    ├── core/                  # Simplified agent API
+└── amar/
+    ├── providers/             # LLM provider adapters (OpenAIProvider, …)
+    ├── core/                  # Public agent API
     │   ├── agent.py           # Agent class
-    │   ├── inference.py       # infer() function
-    │   ├── argument.py        # Argument class
-    │   └── memory.py          # Memory system
+    │   ├── inference.py       # infer() → InferenceResults[AgentAnswer]
+    │   ├── argument.py        # run_argument() → list[Critique]
+    │   └── memory.py          # Memory / SharedMemory
+    ├── io/                    # I/O helpers
+    │   ├── schemas.py         # Pydantic schemas
+    │   └── parsing.py         # Response parsing
+    ├── observability/         # Logging, tracing
     ├── cot/                   # COT data generation
-    │   ├── collector.py       # Data collection
-    │   ├── formatter.py       # Data formatting
-    │   └── exporter.py        # Export to JSONL/JSON/Parquet
+    │   ├── collector.py
+    │   ├── formatter.py
+    │   └── exporter.py
     ├── agents/                # Advanced agent implementations
     ├── RAG/                   # RAG components
     │   ├── document_loader.py
     │   ├── chunker.py
     │   ├── embedder.py
     │   └── faiss_store.py
-    ├── prompts/               # Prompt templates
-    ├── pipeline/              # Pipeline orchestration
-    └── schemas/               # Data models
+    └── pipeline/              # Pipeline orchestration
 ```
 
 ## Examples
@@ -195,13 +155,13 @@ COTExporter.export_all(
 ### Agent
 
 ```python
+from amar.core.agent import Agent
+
 Agent(
     prompt: str,                    # System prompt
-    llm_params: dict,               # LLM configuration
+    provider: OpenAIProvider,       # LLM provider instance
     source_files: list[str] = None, # RAG source files
-    memory: bool = False,            # Enable memory
-    shared_memory: SharedMemory = None,  # Use shared memory
-    agenttype: str = "default",     # Agent type
+    agenttype: str = "default",     # Agent type ("default" or "judge")
     name: str = None,               # Agent name
 )
 ```
@@ -209,23 +169,32 @@ Agent(
 ### infer()
 
 ```python
-results = infer(
+from amar.core.inference import infer
+
+results: InferenceResults = infer(
     agents: list[Agent],
-    query: Union[str, InferenceResults, ArgumentResult],
-    additional_context: str = "",
-    verbose: bool = False
+    query: str,
+    seed: int = 0,
 ) -> InferenceResults
+# Each element is an AgentAnswer(agent_id, raw_answer, confidence,
+#   reasoning, sources, failed)
 ```
 
-### Argument
+### run_argument()
 
 ```python
-argument = Argument(
-    instruction: str,              # Argumentation rules
+from amar.core.argument import run_argument
+
+critiques: list[Critique] = run_argument(
     agents: list[Agent],
-    previous_results: InferenceResults,
-    verbose: bool = False
+    prior: InferenceResults,
+    rules: str = DEFAULT_RULES,
+    *,
+    topic: str = "",
+    seed: int = 0,
 )
+# Each Critique has: critic_agent_id, target_agent_id, issue_type,
+#   description, severity, suggested_fix, evidence
 ```
 
 ## Supported File Formats
@@ -255,11 +224,13 @@ python -m vllm.entrypoints.api_server \
 
 Then configure:
 ```python
-LLM_PARAMS = {
-    "modelName": "Qwen/Qwen2.5-7B-Instruct",
-    "url": "http://127.0.0.1:8010/v1",
-    "apiKey": "EMPTY"
-}
+from amar.providers import OpenAIProvider
+
+provider = OpenAIProvider(
+    model="Qwen/Qwen2.5-7B-Instruct",
+    base_url="http://127.0.0.1:8010/v1",
+    api_key="EMPTY",
+)
 ```
 
 ## Advanced Usage
@@ -267,25 +238,30 @@ LLM_PARAMS = {
 ### Custom Agent Types
 
 ```python
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+
+provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
+                          base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
+
 # Judge agent
 judge = Agent(
     prompt="You are the final judge...",
-    llm_params=LLM_PARAMS,
-    agenttype='judge'
-)
-
-# Critic agent
-critic = Agent(
-    prompt="You are a logical critic...",
-    llm_params=LLM_PARAMS,
-    agenttype='critic'
+    provider=provider,
+    agenttype='judge',
+    name="judge",
 )
 ```
 
 ### RAG Configuration
 
 ```python
-from src.RAG import FAISSStore, DocumentLoader, TextChunker
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+from amar.RAG import FAISSStore, DocumentLoader, TextChunker
+
+provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
+                          base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
 
 # Custom RAG setup
 loader = DocumentLoader()
@@ -302,8 +278,8 @@ store.add_chunks(chunks)
 # Use with agent
 agent = Agent(
     prompt="...",
-    llm_params=LLM_PARAMS,
-    rag_store=store  # Use pre-built store
+    provider=provider,
+    rag_store=store,  # Use pre-built store
 )
 ```
 
