@@ -1,382 +1,304 @@
-# Core Module - Simplified Agent API
+# Core Module
 
-The core module provides a clean, declarative API for creating and running multi-agent adversarial reasoning pipelines.
+The `core` package is the public API for creating agents and running multi-agent adversarial reasoning pipelines.
 
 ## Quick Start
 
 ```python
-from src.core import Agent, infer, Argument
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+from amar.core.inference import infer
+from amar.core.argument import run_argument
 
-# Configuration
-LLM_PARAMS = {
-    "modelName": "Qwen/Qwen2.5-7B-Instruct",
-    "url": "http://127.0.0.1:8010/v1",
-    "apiKey": "EMPTY"
-}
-
-# Create agents
-AGENT_1 = Agent(
-    prompt="You are a conservative analyst...",
-    source_files=["docs/report.pdf"],
-    llm_params=LLM_PARAMS,
-    memory=True
+provider = OpenAIProvider(
+    model="Qwen/Qwen2.5-7B-Instruct",
+    base_url="http://127.0.0.1:8010/v1",
+    api_key="EMPTY",
 )
 
-AGENT_2 = Agent(
-    prompt="You are an optimistic strategist...",
-    llm_params=LLM_PARAMS,
-    memory=True
-)
+agents = [
+    Agent(prompt="You are a conservative analyst.", provider=provider, name="cons"),
+    Agent(prompt="You are an optimistic strategist.", provider=provider, name="opt"),
+]
 
-# Run inference
-results = infer([AGENT_1, AGENT_2], "Your question here")
+# Phase 1: Independent answers
+answers = infer(agents, "Should we migrate to microservices?", seed=0)
 
-# Access results
-for result in results:
-    print(f"{result.agent}: {result.answer}")
-    print(f"Confidence: {result.confidence:.1%}")
+# Phase 2: Structured critique
+critiques = run_argument(agents, answers, seed=0)
+
+# Best answer by confidence
+print(answers.best().raw_answer)
 ```
 
 ## Components
 
 ### Agent
 
-The main agent class with RAG and memory support.
+Creates an agent with a fixed system prompt and an LLM provider.
 
 ```python
+from amar.core.agent import Agent
+
 Agent(
-    prompt: str,                    # System prompt
-    llm_params: dict,               # LLM configuration
-    source_files: list[str] = None, # RAG source files
-    memory: bool = False,            # Enable conversation memory
-    shared_memory: SharedMemory = None,  # Use shared memory
-    agenttype: str = "default",    # Agent type
-    name: str = None,               # Agent name
+    prompt: str,                         # System prompt defining role/perspective
+    provider,                            # e.g. OpenAIProvider(...)
+    *,
+    memory: bool = False,                # Enable private conversation memory
+    shared_memory: SharedMemory = None,  # Use a shared memory pool instead
+    rag_store=None,                      # Pre-built FAISSStore for retrieval
+    rag_k: int = 5,                      # Number of RAG chunks to retrieve
+    agenttype: str = "default",          # 'default', 'judge', etc.
+    name: str = None,                    # Auto-generated if omitted
 )
 ```
 
-**Features:**
-- Automatic RAG initialization from source files
-- Conversation memory (private or shared)
-- Configurable agent types (default, judge, critic)
-- Automatic LLM client initialization
+**Operations:**
+
+```python
+# Get a structured answer
+result: AgentAnswer = agent.answer(query, context="", *, seed=None)
+
+# Critique another agent's answer
+critique: Critique = agent.critique(target, rules, *, topic="", seed=None)
+```
+
+**`AgentAnswer` fields:**
+
+| Field | Type | Description |
+|---|---|---|
+| `agent_id` | `str` | ID of the responding agent |
+| `raw_answer` | `str` | The agent's answer text |
+| `confidence` | `float` | Self-reported confidence (0–1) |
+| `reasoning` | `str` | Chain-of-thought explanation |
+| `sources` | `list[str]` | RAG source references (empty if no RAG) |
+| `assumptions` | `list[str]` | Stated assumptions |
+| `failed` | `bool` | `True` if the call failed or parsing errored |
 
 **Example:**
-```python
-agent = Agent(
-    prompt="You are a domain expert...",
-    source_files=["docs/knowledge.pdf", "docs/notes.txt"],
-    llm_params=LLM_PARAMS,
-    memory=True,
-    name="expert"
-)
 
-response = agent.ask("What is the best approach?")
-print(response["answer"])
+```python
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+
+provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
+                          base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
+
+agent = Agent(prompt="You are a domain expert.", provider=provider, name="expert")
+
+result = agent.answer("What is the best approach for distributed caching?")
+print(result.raw_answer)
+print(f"Confidence: {result.confidence:.0%}")
 ```
+
+---
 
 ### infer()
 
-Run multiple agents on a query.
+Runs all agents on the same query in parallel and returns a unified result set.
 
 ```python
-results = infer(
+from amar.core.inference import infer
+
+results: InferenceResults = infer(
     agents: list[Agent],
-    query: Union[str, InferenceResults, ArgumentResult],
-    additional_context: str = "",
-    verbose: bool = False
-) -> InferenceResults
-```
-
-**Returns:** `InferenceResults` with:
-- `results`: List of `InferenceResult` objects
-- `query`: Original query
-- `[index]` or `[agent_name]`: Access results by index or name
-- `get_best_answer()`: Get highest confidence result
-
-**Example:**
-```python
-results = infer([AGENT_1, AGENT_2], "Question?")
-
-# Access by index
-first_result = results[0]
-
-# Access by name
-agent1_result = results["agent_1"]
-
-# Get best answer
-best = results.get_best_answer()
-```
-
-### Argument
-
-Structured argumentation/critique phase.
-
-```python
-argument = Argument(
-    instruction: str,              # Argumentation rules
-    agents: list[Agent],
-    previous_results: InferenceResults,
-    verbose: bool = False
+    query: str,
+    context: str = "",
+    *,
+    seed: int = None,
 )
 ```
 
-**Example:**
+**`InferenceResults`** is iterable and indexable:
+
 ```python
-ARGUMENT_INSTRUCTION = """
-Critique each answer for:
-1. Logical consistency
-2. Factual accuracy
-3. Missing considerations
-"""
+# Iterate
+for answer in results:
+    print(f"{answer.agent_id}: {answer.raw_answer}")
 
-argument = Argument(
-    ARGUMENT_INSTRUCTION,
-    AGENTS,
-    level_1_results,
-    verbose=True
-)
+# Index by position
+first = results[0]
 
-# Use for judge
-judge_input = argument.format_for_judge()
+# Index by agent id
+cons_answer = results["cons"]
+
+# Highest-confidence non-failed answer
+best = results.best()
 ```
 
-### Memory System
-
-#### Private Memory
-
-Each agent maintains its own conversation history:
+**Example:**
 
 ```python
+answers = infer(agents, "Should we adopt GraphQL?", seed=0)
+print(answers.best().raw_answer)
+```
+
+---
+
+### run_argument()
+
+Each agent critiques every other agent's non-failed answer, returning a flat list of `Critique` objects.
+
+```python
+from amar.core.argument import run_argument
+
+critiques: list[Critique] = run_argument(
+    agents: list[Agent],
+    prior: InferenceResults,
+    rules: str = DEFAULT_RULES,
+    *,
+    topic: str = "",
+    seed: int = None,
+)
+```
+
+**`Critique` fields:**
+
+| Field | Type | Description |
+|---|---|---|
+| `critic_agent_id` | `str` | Agent that produced the critique |
+| `target_agent_id` | `str` | Agent whose answer was critiqued |
+| `issue_type` | `IssueType` | One of `logical`, `factual`, `completeness`, `relevance` |
+| `description` | `str` | Detailed description of the issue |
+| `severity` | `str` | `low`, `medium`, or `high` |
+| `suggested_fix` | `str` | Suggested improvement |
+| `evidence` | `str` | Evidence supporting the critique |
+
+**Example:**
+
+```python
+critiques = run_argument(agents, answers, seed=0)
+for c in critiques:
+    print(f"{c.critic_agent_id} → {c.target_agent_id}: [{c.issue_type}] {c.description}")
+```
+
+---
+
+## Memory
+
+### Private Memory
+
+Each agent maintains its own conversation history when `memory=True`:
+
+```python
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+
+provider = OpenAIProvider(model="...", base_url="...", api_key="...")
+
 agent = Agent(
-    prompt="...",
-    llm_params=LLM_PARAMS,
-    memory=True  # Enable private memory
+    prompt="You are a research assistant.",
+    provider=provider,
+    memory=True,
+    name="researcher",
 )
 
-# Agent remembers previous conversations
-agent.ask("What is Python?")
-agent.ask("What are its advantages?")  # Can reference previous answer
+agent.answer("What is Python?")
+agent.answer("What are its main strengths?")  # history injected into context
 ```
 
-#### Shared Memory
+### Shared Memory
 
-Multiple agents share the same memory pool:
+Multiple agents share the same memory pool via `SharedMemory`:
 
 ```python
-from src.core import SharedMemory
+from amar.core.memory import SharedMemory
+from amar.core.agent import Agent
 
 shared = SharedMemory()
 
-agent_1 = Agent(
-    prompt="You are a researcher...",
-    llm_params=LLM_PARAMS,
-    shared_memory=shared
-)
+agent_a = Agent(prompt="You are a researcher.", provider=provider,
+                shared_memory=shared, name="researcher")
+agent_b = Agent(prompt="You are a reviewer.", provider=provider,
+                shared_memory=shared, name="reviewer")
 
-agent_2 = Agent(
-    prompt="You are a reviewer...",
-    llm_params=LLM_PARAMS,
-    shared_memory=shared  # Same memory
-)
-
-# Both agents can see each other's conversations
+# Both agents read and write to the same history
+agent_a.answer("Describe the key findings.")
+agent_b.answer("Challenge those findings.")  # sees agent_a's prior exchange
 ```
+
+---
 
 ## Complete Pipeline Example
 
 ```python
-from src.core import Agent, infer, Argument
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+from amar.core.inference import infer
+from amar.core.argument import run_argument
 
-# 1. Configure agents
-LLM_PARAMS = {...}
-
-AGENT_1 = Agent(
-    prompt="Conservative analyst...",
-    llm_params=LLM_PARAMS,
-    memory=True
+provider = OpenAIProvider(
+    model="Qwen/Qwen2.5-7B-Instruct",
+    base_url="http://127.0.0.1:8010/v1",
+    api_key="EMPTY",
 )
 
-AGENT_2 = Agent(
-    prompt="Optimistic strategist...",
-    llm_params=LLM_PARAMS,
-    memory=True
+agents = [
+    Agent(prompt="You are a conservative analyst.", provider=provider, name="cons"),
+    Agent(prompt="You are an optimistic strategist.", provider=provider, name="opt"),
+    Agent(prompt="You are a risk-aware engineer.", provider=provider, name="eng"),
+]
+
+query = "Should we rewrite the backend in Rust?"
+
+# Phase 1: independent answers
+answers = infer(agents, query, seed=0)
+
+# Phase 2: adversarial critique
+critiques = run_argument(agents, answers, seed=0)
+
+# Phase 3: judge synthesis (optional)
+judge = Agent(
+    prompt="You are the final evaluator. Synthesise all answers and critiques.",
+    provider=provider,
+    agenttype="judge",
+    name="judge",
 )
 
-AGENTS = [AGENT_1, AGENT_2]
-
-# 2. Phase 1: Independent answers
-query = "Should we migrate to microservices?"
-level_1_results = infer(AGENTS, query)
-
-# 3. Phase 2: Argumentation
-ARGUMENT_INSTRUCTION = "Critique each other..."
-argument_level = Argument(ARGUMENT_INSTRUCTION, AGENTS, level_1_results)
-
-# 4. Phase 3: Judge
-JUDGE = Agent(
-    prompt="You are the final judge...",
-    llm_params=LLM_PARAMS,
-    agenttype='judge'
+context = "\n".join(
+    f"[{a.agent_id}] {a.raw_answer}" for a in answers
 )
-
-final_answer = infer([JUDGE], argument_level)
-print(final_answer[0].answer)
+context += "\n" + "\n".join(
+    f"[critique] {c.critic_agent_id}→{c.target_agent_id}: {c.description}"
+    for c in critiques
+)
+verdict = judge.answer(query, context=context, seed=0)
+print(verdict.raw_answer)
 ```
+
+---
 
 ## RAG Integration
 
-### Automatic RAG from Files
+Attach a pre-built `FAISSStore` to provide document context at query time:
 
 ```python
+from amar.providers import OpenAIProvider
+from amar.core.agent import Agent
+from amar.RAG.faiss_store import FAISSStore
+
+provider = OpenAIProvider(model="...", base_url="...", api_key="...")
+
+store = FAISSStore.from_directory("./docs/", store_id="domain")
+
 agent = Agent(
-    prompt="...",
-    source_files=[
-        "docs/report.pdf",
-        "docs/notes.txt",
-        "docs/spec.md"
-    ],
-    llm_params=LLM_PARAMS
+    prompt="You are a domain expert.",
+    provider=provider,
+    rag_store=store,
+    rag_k=5,
+    name="rag_expert",
 )
 
-# RAG is automatically initialized
-# Agent will use document context when answering
+result = agent.answer("What does the specification say about rate limits?")
+print(result.sources)   # list of source references from retrieved chunks
 ```
 
-### Supported File Types
+**Supported file types:** `.pdf` (requires PyPDF2), `.txt`, `.md` / `.markdown`.
 
-- **PDF**: `.pdf` (requires PyPDF2)
-- **Text**: `.txt`
-- **Markdown**: `.md`, `.markdown`
-
-### RAG Configuration
-
-```python
-agent = Agent(
-    prompt="...",
-    source_files=["docs/"],
-    llm_params=LLM_PARAMS,
-    chunk_size=1000,      # Text chunk size
-    chunk_overlap=200,    # Overlap between chunks
-    rag_k=5              # Number of results to retrieve
-)
-```
-
-## Agent Types
-
-### Default Agent
-
-Standard answer agent:
-
-```python
-agent = Agent(
-    prompt="...",
-    llm_params=LLM_PARAMS,
-    agenttype="default"  # Default
-)
-```
-
-### Judge Agent
-
-Final evaluator:
-
-```python
-judge = Agent(
-    prompt="You are the final judge...",
-    llm_params=LLM_PARAMS,
-    agenttype="judge"
-)
-```
-
-### Critic Agent
-
-For structured critique:
-
-```python
-critic = Agent(
-    prompt="You are a logical critic...",
-    llm_params=LLM_PARAMS,
-    agenttype="critic"
-)
-```
-
-## Advanced Usage
-
-### Manual Memory Management
-
-```python
-agent = Agent(..., memory=True)
-
-# Clear memory
-agent.clear_memory()
-
-# Check if memory enabled
-if agent.has_memory:
-    print("Memory is enabled")
-```
-
-### Custom RAG Store
-
-```python
-from src.RAG import FAISSStore
-
-# Create custom store
-store = FAISSStore.from_directory(
-    directory_path="./docs/",
-    store_id="custom",
-    chunk_size=1000,
-    chunk_overlap=200
-)
-
-# Use with agent
-agent = Agent(
-    prompt="...",
-    llm_params=LLM_PARAMS,
-    rag_store=store  # Pre-built store
-)
-```
-
-### Accessing Results
-
-```python
-results = infer([AGENT_1, AGENT_2], "Question?")
-
-# Iterate results
-for result in results:
-    print(f"{result.agent}: {result.answer}")
-    print(f"Confidence: {result.confidence:.1%}")
-    print(f"Reasoning: {result.reasoning}")
-    print(f"Sources: {result.sources}")
-
-# Convert to dict
-data = results.to_dict()
-
-# Format for argument phase
-formatted = results.format_for_argument()
-```
-
-## Error Handling
-
-```python
-try:
-    results = infer([AGENT_1, AGENT_2], query)
-except Exception as e:
-    print(f"Error: {e}")
-    # Results may still contain partial data
-```
-
-## Best Practices
-
-1. **Agent Naming**: Use descriptive names for easier debugging
-2. **Memory Management**: Enable memory only when needed
-3. **RAG Sources**: Use specific files rather than large directories
-4. **Error Handling**: Wrap inference calls in try-except
-5. **Verbose Mode**: Use `verbose=True` for debugging
+---
 
 ## See Also
 
-- Main README: `../../README.md`
+- Root README: `../../README.md`
 - COT Module: `../cot/README.md`
-- Example: `../../main.py`
-
-
+- Providers: `../../amar/providers/`

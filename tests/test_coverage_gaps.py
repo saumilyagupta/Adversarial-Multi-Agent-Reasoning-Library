@@ -11,12 +11,11 @@ from amar.io.schemas import AgentAnswer, IssueType
 # ---------------------------------------------------------------------------
 # Agent: memory injection (lines 60, 62, 84, 113)
 #
-# NOTE: There is a known bug in agent.py lines 110-113:
-#   `if self._shared_memory:` and `elif self._memory:` use truthiness
-#   (Memory.__bool__ returns False when empty), so memory is NOT written on
-#   the first call. The fix would be `is not None` checks. The tests below
-#   work around this by pre-populating memory to make it truthy, which
-#   exercises the actual code paths that inject context and add entries.
+# agent.py uses `is not None` checks for both _memory and _shared_memory, so
+# memory is written on every call regardless of whether history is empty.
+# The tests below pre-populate memory before calling answer() to exercise the
+# context-injection paths (history present → injected into system prompt) as
+# well as the entry-append paths.
 # ---------------------------------------------------------------------------
 
 class TestAgentMemoryInjection:
@@ -37,7 +36,7 @@ class TestAgentMemoryInjection:
             '{"agent_id":"a","raw_answer":"New answer","confidence":0.9}',
         ])
         agent = Agent(prompt="You are helpful.", provider=provider, memory=True, name="a")
-        # Pre-populate memory directly (workaround for the bool-check bug)
+        # Pre-populate memory directly to exercise the context-injection path
         agent._memory.add("Previous question", "Previous answer")
 
         agent.answer("New question")
@@ -53,7 +52,7 @@ class TestAgentMemoryInjection:
             '{"agent_id":"a","raw_answer":"New answer","confidence":0.9}',
         ])
         agent = Agent(prompt="p", provider=provider, memory=True, name="a")
-        # Pre-populate to make memory truthy
+        # Pre-populate memory to exercise the entry-append path
         agent._memory.add("Old Q", "Old A")
         assert len(agent._memory) == 1
 
@@ -94,8 +93,9 @@ class TestAgentMemoryInjection:
 # ---------------------------------------------------------------------------
 # Agent: shared_memory injection (lines 60, 111)
 #
-# NOTE: Same bool-check bug applies to shared_memory. Tests below pre-populate
-# to exercise the injection code paths.
+# Tests below pre-populate shared memory before calling answer() to exercise
+# the context-injection paths (history present → injected into system prompt)
+# and the entry-append paths.
 # ---------------------------------------------------------------------------
 
 class TestAgentSharedMemory:
@@ -111,7 +111,7 @@ class TestAgentSharedMemory:
     def test_shared_memory_context_injected_when_prepopulated(self, fake_provider_factory):
         """When shared memory has entries, context appears in the system prompt."""
         shared = SharedMemory()
-        # Pre-populate shared memory directly
+        # Pre-populate shared memory to exercise the context-injection path
         shared.add("Prior question", "Prior response", agent_id="other_agent")
 
         provider = fake_provider_factory([
@@ -128,7 +128,7 @@ class TestAgentSharedMemory:
     def test_shared_memory_add_called_when_truthy(self, fake_provider_factory):
         """When shared memory is non-empty (truthy), answer() appends to it."""
         shared = SharedMemory()
-        # Pre-populate to make shared memory truthy
+        # Pre-populate shared memory to exercise the entry-append path
         shared.add("Seed Q", "Seed A", agent_id="seeder")
         assert len(shared) == 1
 
@@ -147,7 +147,7 @@ class TestAgentSharedMemory:
     def test_two_agents_with_prepopulated_shared_memory(self, fake_provider_factory):
         """Two agents using the same shared_memory pool see each other's pre-seeded context."""
         shared = SharedMemory()
-        # Seed with one entry to make it truthy
+        # Seed with one entry to exercise the context-injection path
         shared.add("Seed", "Seed resp", agent_id="seed")
 
         provider_a = fake_provider_factory([
