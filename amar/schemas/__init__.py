@@ -1,6 +1,9 @@
-"""Schema models for the adversarial multi-agent reasoning pipeline."""
+"""Schema models moved to amar.io.schemas (Task 2 refactor).
 
-from .models import (
+Re-exports preserved here for backward compatibility — import from amar.io instead.
+"""
+
+from amar.io.schemas import (
     AgentAnswer,
     Critique,
     CritiquePacket,
