@@ -107,9 +107,9 @@ class Agent:
             logger.warning("[%s] answer parse failed; using raw text", self.name)
             result = AgentAnswer(agent_id=self.name, raw_answer=completion.content, confidence=0.0, failed=True)
         result = result.model_copy(update={"agent_id": self.name, "sources": sources})
-        if self._shared_memory:
+        if self._shared_memory is not None:
             self._shared_memory.add(query, result.raw_answer, agent_id=self.name)
-        elif self._memory:
+        elif self._memory is not None:
             self._memory.add(query, result.raw_answer)
         return result
 
