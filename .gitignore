@@ -177,3 +177,6 @@ config.local.py
 settings.local.py
 
 
+
+# Git worktrees
+.worktrees/
