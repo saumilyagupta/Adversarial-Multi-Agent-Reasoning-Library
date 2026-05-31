@@ -43,6 +43,10 @@ class AgentAnswer(BaseModel):
         default="",
         description="Chain-of-thought reasoning behind the answer"
     )
+    failed: bool = Field(
+        default=False,
+        description="True if this result represents a provider/parse failure",
+    )
 
 
 class Critique(BaseModel):

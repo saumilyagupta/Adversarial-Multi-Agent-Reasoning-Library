@@ -36,7 +36,7 @@ Example:
 
 from .memory import Memory, SharedMemory
 from .agent import Agent
-from .inference import infer, InferenceResult, InferenceResults
+from .inference import infer, InferenceResults
 from .argument import Argument, ArgumentResult, ArgumentEntry
 
 __all__ = [
@@ -46,7 +46,6 @@ __all__ = [
     "SharedMemory",
     # Inference
     "infer",
-    "InferenceResult",
     "InferenceResults",
     # Argumentation
     "Argument",

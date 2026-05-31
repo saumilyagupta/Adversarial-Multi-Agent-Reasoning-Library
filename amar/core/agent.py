@@ -105,7 +105,7 @@ class Agent:
             result = parse_structured(completion.content, AgentAnswer)
         except ParseError:
             logger.warning("[%s] answer parse failed; using raw text", self.name)
-            result = AgentAnswer(agent_id=self.name, raw_answer=completion.content, confidence=0.0)
+            result = AgentAnswer(agent_id=self.name, raw_answer=completion.content, confidence=0.0, failed=True)
         result = result.model_copy(update={"agent_id": self.name, "sources": sources})
         if self._shared_memory:
             self._shared_memory.add(query, result.raw_answer, agent_id=self.name)

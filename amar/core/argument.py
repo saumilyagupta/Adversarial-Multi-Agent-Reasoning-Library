@@ -3,7 +3,7 @@
 from typing import Optional
 from dataclasses import dataclass, field
 
-from .inference import InferenceResults, InferenceResult
+from .inference import InferenceResults
 
 
 @dataclass
@@ -150,7 +150,7 @@ Be specific and provide evidence for your critiques.
         
         return result
     
-    def _get_critique(self, critic_agent, target_result: InferenceResult) -> Optional[ArgumentEntry]:
+    def _get_critique(self, critic_agent, target_result) -> Optional[ArgumentEntry]:
         """Get a critique from one agent about another's answer."""
         critique_prompt = f"""
 {self.instruction}
