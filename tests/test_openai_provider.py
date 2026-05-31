@@ -15,3 +15,55 @@ def test_usage_defaults_zero():
 
 def test_provider_error_is_exception():
     assert issubclass(ProviderError, Exception)
+
+
+# ---------------------------------------------------------------------------
+# OpenAIProvider tests (Task 5)
+# ---------------------------------------------------------------------------
+from unittest.mock import MagicMock
+from amar.providers.openai_provider import OpenAIProvider
+
+
+def _fake_openai_response(content):
+    resp = MagicMock()
+    resp.choices = [MagicMock()]
+    resp.choices[0].message.content = content
+    resp.usage.prompt_tokens = 7
+    resp.usage.completion_tokens = 11
+    return resp
+
+
+def test_openai_provider_returns_raw_content_and_usage(monkeypatch):
+    provider = OpenAIProvider(model="test-model", base_url="http://x/v1", api_key="EMPTY")
+    captured = {}
+
+    def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _fake_openai_response('{"agent_id":"a","raw_answer":"X"}')
+
+    provider._client.chat.completions.create = fake_create
+
+    result = provider.complete(
+        [{"role": "user", "content": "hi"}],
+        temperature=0.0, seed=42,
+        response_format={"type": "json_object"},
+    )
+
+    assert result.content == '{"agent_id":"a","raw_answer":"X"}'
+    assert result.usage.prompt_tokens == 7
+    assert result.usage.completion_tokens == 11
+    assert captured["temperature"] == 0.0
+    assert captured["seed"] == 42
+    assert captured["response_format"] == {"type": "json_object"}
+
+
+def test_openai_provider_wraps_errors():
+    import pytest
+    provider = OpenAIProvider(model="m")
+
+    def boom(**kwargs):
+        raise RuntimeError("network down")
+
+    provider._client.chat.completions.create = boom
+    with pytest.raises(ProviderError):
+        provider.complete([{"role": "user", "content": "hi"}])
