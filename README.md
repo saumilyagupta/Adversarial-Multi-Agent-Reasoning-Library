@@ -74,19 +74,19 @@ print(answers.best().raw_answer)
 ```python
 from amar.providers import OpenAIProvider
 from amar.core.agent import Agent
+from amar.RAG.faiss_store import FAISSStore
 
 provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
                           base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
 
-# Agent with document sources
+# Build a RAG store from a directory of documents (PDF, TXT, MD)
+store = FAISSStore.from_directory("./docs/", store_id="domain")
+
 agent = Agent(
-    prompt="You are a domain expert...",
-    source_files=[
-        "docs/technical_spec.pdf",
-        "docs/case_studies.txt",
-        "docs/notes.md"
-    ],
+    prompt="You are a domain expert.",
     provider=provider,
+    rag_store=store,   # pre-built vector store
+    rag_k=5,           # number of chunks to retrieve
 )
 ```
 
@@ -130,41 +130,32 @@ See `main.py` for a complete example with:
 - Structured argumentation phase
 - Final judge synthesis
 
-### Example 2: COT Data Generation
+### Example 2: Chain-of-Thought Data Generation
 
-See `generate_cot_data.py` for generating Chain-of-Thought training data:
-
-```python
-from src.cot import COTCollector, COTExporter
-
-collector = COTCollector(model_name="Qwen/Qwen2.5-7B-Instruct")
-
-# Run pipeline and collect data
-result = collector.run(AGENTS, query, ARGUMENT_INSTRUCTION, JUDGE)
-
-# Export in all formats
-COTExporter.export_all(
-    records=collector.get_records(),
-    output_dir="./cot_data/",
-    formats=["jsonl", "json", "parquet"]
-)
-```
+> **Status:** The CoT/SFT data-generation modules (`cot/`, `sft_generator/`) are part
+> of the legacy stack and have not yet been ported to the new provider-based API.
+> They are scheduled for a later phase (see `docs/superpowers/specs/`). Use the
+> three-phase `infer` / `run_argument` / judge pipeline above in the meantime.
 
 ## API Reference
 
 ### Agent
 
 ```python
-from amar.core.agent import Agent
-
 Agent(
-    prompt: str,                    # System prompt
-    provider: OpenAIProvider,       # LLM provider instance
-    source_files: list[str] = None, # RAG source files
-    agenttype: str = "default",     # Agent type ("default" or "judge")
-    name: str = None,               # Agent name
+    prompt: str,                         # System prompt defining role/perspective
+    provider: LLMProvider,               # e.g. OpenAIProvider(...)
+    *,
+    memory: bool = False,                # Enable private conversation memory
+    shared_memory: SharedMemory = None,  # Use a shared memory pool instead
+    rag_store=None,                      # Pre-built FAISSStore for retrieval
+    rag_k: int = 5,                      # Number of RAG chunks to retrieve
+    agenttype: str = "default",          # 'default', 'judge', etc.
+    name: str = None,                    # Auto-generated if omitted
 )
 ```
+Two operations: `agent.answer(query, context="", *, seed=None) -> AgentAnswer` and
+`agent.critique(target, rules, *, topic="", seed=None) -> Critique`.
 
 ### infer()
 
