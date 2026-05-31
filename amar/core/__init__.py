@@ -37,7 +37,7 @@ Example:
 from .memory import Memory, SharedMemory
 from .agent import Agent
 from .inference import infer, InferenceResults
-from .argument import Argument, ArgumentResult, ArgumentEntry
+from .argument import run_argument, DEFAULT_RULES
 
 __all__ = [
     # Core classes
@@ -48,9 +48,8 @@ __all__ = [
     "infer",
     "InferenceResults",
     # Argumentation
-    "Argument",
-    "ArgumentResult",
-    "ArgumentEntry",
+    "run_argument",
+    "DEFAULT_RULES",
 ]
 
 
