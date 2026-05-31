@@ -8,7 +8,7 @@ Two explicit operations:
 from typing import Optional
 
 from amar.providers.base import LLMProvider
-from amar.io.schemas import AgentAnswer, Critique
+from amar.io.schemas import AgentAnswer, Critique, IssueType
 from amar.io.parsing import parse_structured, ParseError
 from amar.observability.logging import get_logger
 from amar.core.memory import Memory, SharedMemory
@@ -29,7 +29,7 @@ _CRITIQUE_FORMAT = (
 
 
 class Agent:
-    _counter = 0
+    _counter = 0  # TODO(Phase 1): not thread-safe; use threading.Lock or uuid4 when agents run concurrently
 
     def __init__(
         self,
@@ -105,7 +105,7 @@ class Agent:
             result = parse_structured(completion.content, AgentAnswer)
         except ParseError:
             logger.warning("[%s] answer parse failed; using raw text", self.name)
-            result = AgentAnswer(agent_id=self.name, raw_answer=completion.content)
+            result = AgentAnswer(agent_id=self.name, raw_answer=completion.content, confidence=0.0)
         result = result.model_copy(update={"agent_id": self.name, "sources": sources})
         if self._shared_memory:
             self._shared_memory.add(query, result.raw_answer, agent_id=self.name)
@@ -139,7 +139,6 @@ class Agent:
             result = parse_structured(completion.content, Critique)
         except ParseError:
             logger.warning("[%s] critique parse failed; using fallback", self.name)
-            from amar.io.schemas import IssueType
             result = Critique(
                 critic_agent_id=self.name,
                 target_agent_id=target.agent_id,

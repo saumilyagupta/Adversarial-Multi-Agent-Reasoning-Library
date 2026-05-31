@@ -39,3 +39,15 @@ def test_answer_requests_json_response_format(fake_provider_factory):
     call = provider.calls[0]
     assert call["response_format"] == {"type": "json_object"}
     assert call["seed"] == 7
+
+
+def test_answer_parse_failure_fallback(fake_provider_factory):
+    # Non-JSON model output -> fallback AgentAnswer carrying raw text, confidence 0.0
+    provider = fake_provider_factory(["totally not json"])
+    agent = Agent(prompt="p", provider=provider, name="a")
+
+    result = agent.answer("q")
+
+    assert result.raw_answer == "totally not json"
+    assert result.confidence == 0.0
+    assert result.agent_id == "a"
