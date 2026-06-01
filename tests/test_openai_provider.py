@@ -67,3 +67,23 @@ def test_openai_provider_wraps_errors():
     provider._client.chat.completions.create = boom
     with pytest.raises(ProviderError):
         provider.complete([{"role": "user", "content": "hi"}])
+
+
+def test_openai_provider_omits_unset_optional_params():
+    # Strict OpenAI-compatible backends (e.g. Gemini) reject seed=null /
+    # unknown fields. When optional params are None, they must NOT be sent.
+    provider = OpenAIProvider(model="m")
+    captured = {}
+
+    def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _fake_openai_response('{"agent_id":"a","raw_answer":"X"}')
+
+    provider._client.chat.completions.create = fake_create
+
+    provider.complete([{"role": "user", "content": "hi"}])  # all optionals default None
+
+    assert "seed" not in captured
+    assert "response_format" not in captured
+    assert "max_tokens" not in captured
+    assert captured["temperature"] == 0.7  # temperature always sent

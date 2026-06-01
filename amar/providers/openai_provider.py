@@ -26,15 +26,22 @@ class OpenAIProvider:
         response_format: Optional[dict] = None,
         max_tokens: Optional[int] = None,
     ) -> Completion:
+        # Only include optional params when set. Strict OpenAI-compatible
+        # backends (e.g. Gemini) reject unknown/null fields like seed=null.
+        params: dict = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if seed is not None:
+            params["seed"] = seed
+        if response_format is not None:
+            params["response_format"] = response_format
+        if max_tokens is not None:
+            params["max_tokens"] = max_tokens
+
         try:
-            resp = self._client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=temperature,
-                seed=seed,
-                response_format=response_format,
-                max_tokens=max_tokens,
-            )
+            resp = self._client.chat.completions.create(**params)
         except Exception as e:  # noqa: BLE001 — re-raised as typed error
             raise ProviderError(f"LLM call failed: {e}") from e
 
