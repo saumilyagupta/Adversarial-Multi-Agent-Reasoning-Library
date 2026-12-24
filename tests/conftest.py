@@ -1,23 +1,24 @@
 # tests/conftest.py
 import pytest
+
 from amar.providers.base import Completion, Usage
 
 
 class FakeProvider:
-    """Deterministic LLMProvider for tests. Returns queued contents in order;
+    """Deterministic LLMProvider for tests. Returns queued contents in order, repeating the last;
     records every call for assertions."""
 
     def __init__(self, contents: list[str]):
         self._contents = list(contents)
         self.calls = []
 
-    def complete(self, messages, *, temperature=0.7, seed=None,
+    def complete(self, messages, *, temperature=None, seed=None,
                  response_format=None, max_tokens=None) -> Completion:
         self.calls.append({
             "messages": messages, "temperature": temperature,
-            "seed": seed, "response_format": response_format,
+            "seed": seed, "response_format": response_format, "max_tokens": max_tokens,
         })
-        content = self._contents.pop(0) if self._contents else "{}"
+        content = self._contents.pop(0) if len(self._contents) > 1 else (self._contents or ["{}"])[0]
         return Completion(content=content, usage=Usage(1, 1))
 
 

@@ -1,9 +1,8 @@
-# amar/providers/base.py
 """LLM provider seam. Providers return RAW model text; they do not
 parse domain JSON. Parsing lives in amar.io.parsing."""
 
-from typing import Protocol, Optional
 from dataclasses import dataclass, field
+from typing import Optional, Protocol
 
 
 class ProviderError(Exception):
@@ -15,6 +14,10 @@ class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
 
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
 
 @dataclass(frozen=True)
 class Completion:
@@ -23,11 +26,14 @@ class Completion:
 
 
 class LLMProvider(Protocol):
+    """Implementations must be safe to call from several threads, and must raise
+    ProviderError for any failed call. `None` options mean "use the backend default"."""
+
     def complete(
         self,
         messages: list[dict],
         *,
-        temperature: float = 0.7,
+        temperature: Optional[float] = None,
         seed: Optional[int] = None,
         response_format: Optional[dict] = None,
         max_tokens: Optional[int] = None,

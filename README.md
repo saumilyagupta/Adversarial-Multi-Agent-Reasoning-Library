@@ -1,37 +1,34 @@
 # AMAR: Adversarial Multi-Agent Reasoning Library
 
-AMAR is a small Python library in which several LLM agents answer a question independently,
-critique each other's answers in a structured format, and hand the result to a judge.
+AMAR runs a debate between LLM agents and keeps a full account of it. Agents answer
+independently, critique each other, and accept or rebut each critique. A judge then rules on every
+critique and gives a final answer.
 
-> **Status: alpha.** The single-round pipeline runs, but it has known correctness defects,
-> and nothing here has yet been shown to beat a single model given the same token budget.
-> See [the gap analysis](docs/GAP_ANALYSIS.md) and [the roadmap](docs/ROADMAP.md).
+- **Accountable critiques.** Each critique quotes what it attacks, the quote is checked against the
+  answer, and it ends with a ruling: accepted, rejected or unresolved.
+- **Full trace.** Every prompt, reply, token count and error is recorded and can be saved.
+- **Bounded cost.** Set a limit on calls or tokens for a run.
 
-```
-query -> infer()              each agent answers alone        -> InferenceResults
-      -> run_argument()       each agent critiques the others -> list[Critique]
-      -> judge.answer(...)    a judge agent synthesises       -> AgentAnswer
-```
+> **Status: alpha.** The loop is covered by tests that use fake models. Whether it beats a single
+> model given the same token budget **has not been measured yet**, and published results for simple
+> debate are mixed. Measuring that is the next step in [the roadmap](docs/ROADMAP.md).
 
 ## Install
 
-Requires Python 3.10+.
+Requires Python 3.10+. Install from this repository; the `amar` package on PyPI is unrelated.
 
 ```bash
 git clone https://github.com/saumilyagupta/Adversarial-Multi-Agent-Reasoning-Library.git
 cd Adversarial-Multi-Agent-Reasoning-Library
-pip install -e ".[dev]"
+pip install -e .            # add [rag] for document retrieval, [dev] for tests
 ```
-
-Install from this repository only. The `amar` package on PyPI is an unrelated project.
 
 ## Quick start
 
 AMAR talks to any OpenAI-compatible endpoint, such as OpenAI, vLLM or Gemini's compatibility API.
 
 ```python
-from amar.core import Agent, infer, run_argument
-from amar.providers import OpenAIProvider
+from amar import Agent, Budget, Debate, Judge, OpenAIProvider
 
 provider = OpenAIProvider(
     model="Qwen/Qwen2.5-7B-Instruct",
@@ -39,45 +36,60 @@ provider = OpenAIProvider(
     api_key="EMPTY",
 )
 
-agents = [
-    Agent(prompt="You are a conservative analyst.", provider=provider, name="conservative"),
-    Agent(prompt="You are an optimistic strategist.", provider=provider, name="optimistic"),
-]
+debate = Debate(
+    agents=[
+        Agent("You are a risk-averse analyst.", provider, name="conservative"),
+        Agent("You are a growth-oriented strategist.", provider, name="optimistic"),
+    ],
+    judge=Judge(provider),
+    budget=Budget(max_calls=20),
+)
+run = debate.run("Should we migrate to microservices?")
 
-answers = infer(agents, "Should we migrate to microservices?")
-critiques = run_argument(agents, answers)
-
-for c in critiques:
-    print(f"{c.critic_agent_id} -> {c.target_agent_id} [{c.severity.value}] {c.description}")
+print(run.verdict.final_answer)
+for ruling in run.verdict.rulings:
+    print(ruling.critique_id, ruling.decision.value, ruling.reason)
+print(run.usage.total_tokens)
+run.save("run.json")
 ```
 
-[examples/basic_debate.py](examples/basic_debate.py) adds the judge step. Each agent takes its own
-`provider`, so you can mix models in one run.
+Give agents different providers where you can. Research so far suggests that mixing models helps more
+than adding copies of one model.
 
-To ground an agent in documents (`.pdf`, `.txt`, `.md`), build a store and pass it in:
+**Separate critics.** `Debate(..., critics=critic_panel(provider))` uses three specialists (logic,
+facts, completeness) instead of having the agents review each other.
+
+**Documents.** With the `[rag]` extra, an agent can answer from `.pdf`, `.txt` and `.md` files:
 
 ```python
 from amar.RAG import FAISSStore
 
 store = FAISSStore.from_directory("./my_docs", store_id="domain")
-agent = Agent(prompt="You are a domain expert.", provider=provider, rag_store=store)
+agent = Agent("You are a domain expert.", provider, name="expert", rag_store=store)
 ```
+
+A saved run contains full prompts and replies, including any private text in them.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the code works today, module by module |
-| [docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md) | What is broken or missing, and how each gap was confirmed |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Proposed improvements, order, and exit criteria |
-| [amar/core/README.md](amar/core/README.md) | API reference for the core module |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it works and why it is built this way |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Direction, order of work and exit criteria |
+| [docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md) | Known gaps, open and closed |
+| [amar/core/README.md](amar/core/README.md) | API reference |
 | [docs/archive/](docs/archive/) | Earlier design documents, kept for history |
 
 ## Development
 
 ```bash
+pip install -e ".[dev]"
 pytest --cov=amar
 ruff check .
 ```
 
-Tests use a fake provider, so they need no network access or API key.
+Tests use fake providers, so they need no network access or API key.
+
+## License
+
+No license has been chosen, so default copyright applies and all rights are reserved.

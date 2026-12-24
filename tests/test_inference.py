@@ -1,6 +1,6 @@
 # tests/test_inference.py
 from amar.core.agent import Agent
-from amar.core.inference import infer, InferenceResults
+from amar.core.inference import InferenceResults, infer
 
 
 def test_infer_collects_answers(fake_provider_factory):
@@ -41,10 +41,10 @@ def test_argument_phase_collects_critiques(fake_provider_factory):
     ])
     from amar.core.agent import Agent
     a = Agent(prompt="p", provider=fake_provider_factory([
-        '{"critic_agent_id":"a","target_agent_id":"b","issue_type":"logical","description":"d1"}'
+        '{"issues":[{"issue_type":"logical","description":"d1"}]}'
     ]), name="a")
     b = Agent(prompt="p", provider=fake_provider_factory([
-        '{"critic_agent_id":"b","target_agent_id":"a","issue_type":"factual","description":"d2"}'
+        '{"issues":[{"issue_type":"factual","description":"d2"}]}'
     ]), name="b")
 
     critiques = run_argument([a, b], prior, rules="Critique.")

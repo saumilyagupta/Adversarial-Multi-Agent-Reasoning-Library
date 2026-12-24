@@ -1,48 +1,30 @@
-"""
-Core module for the adversarial multi-agent API.
+"""The reasoning engine. `Debate` runs the whole loop; the other names are its parts."""
 
-Example:
-    from amar.providers import OpenAIProvider
-    from amar.core.agent import Agent
-    from amar.core.inference import infer
-    from amar.core.argument import run_argument
-
-    provider = OpenAIProvider(
-        model="Qwen/Qwen2.5-7B-Instruct",
-        base_url="http://127.0.0.1:8010/v1",
-        api_key="EMPTY",
-    )
-
-    agents = [
-        Agent(prompt="You are a conservative analyst.", provider=provider, name="cons"),
-        Agent(prompt="You are an optimistic strategist.", provider=provider, name="opt"),
-    ]
-
-    # Phase 1: independent answers
-    answers = infer(agents, "Should we migrate to microservices?", seed=0)
-
-    # Phase 2: structured argument (returns list[Critique])
-    critiques = run_argument(agents, answers, seed=0)
-
-    print(answers.best().raw_answer)
-"""
-
+from .agent import Agent, critic_panel
+from .argument import ArgumentResults, run_argument
+from .calls import Budget, BudgetExceeded, CallLog, CallRecord
+from .debate import Debate, DebateRound, DebateRun
+from .inference import InferenceResults, infer
+from .judge import Judge
 from .memory import Memory, SharedMemory
-from .agent import Agent
-from .inference import infer, InferenceResults
-from .argument import run_argument, DEFAULT_RULES
+from .prompts import DEFAULT_RULES
 
 __all__ = [
-    # Core classes
+    "DEFAULT_RULES",
     "Agent",
+    "ArgumentResults",
+    "Budget",
+    "BudgetExceeded",
+    "CallLog",
+    "CallRecord",
+    "Debate",
+    "DebateRound",
+    "DebateRun",
+    "InferenceResults",
+    "Judge",
     "Memory",
     "SharedMemory",
-    # Inference
+    "critic_panel",
     "infer",
-    "InferenceResults",
-    # Argumentation
     "run_argument",
-    "DEFAULT_RULES",
 ]
-
-

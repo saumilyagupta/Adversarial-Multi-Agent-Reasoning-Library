@@ -1,5 +1,6 @@
 # tests/test_logging.py
 import logging
+
 from amar.observability.logging import get_logger
 
 

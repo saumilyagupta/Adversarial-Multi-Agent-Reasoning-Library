@@ -1,6 +1,7 @@
 # tests/test_parsing.py
 import pytest
-from amar.io.parsing import parse_structured, ParseError
+
+from amar.io.parsing import ParseError, parse_structured
 from amar.io.schemas import AgentAnswer
 
 

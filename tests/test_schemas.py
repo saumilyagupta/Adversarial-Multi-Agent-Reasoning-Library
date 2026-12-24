@@ -1,5 +1,5 @@
 # tests/test_schemas.py
-from amar.io.schemas import AgentAnswer, Critique, IssueType, CritiqueSeverity
+from amar.io.schemas import AgentAnswer, Critique, CritiqueSeverity, IssueType
 
 
 def test_agent_answer_defaults():

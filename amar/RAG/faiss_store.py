@@ -1,15 +1,21 @@
 """FAISS vector store for efficient similarity search."""
 
-import os
-import pickle
+import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
-from dataclasses import dataclass
+
 import numpy as np
 
+from .chunker import TextChunk, TextChunker
+from .document_loader import Document, DocumentLoader
 from .embedder import Embedder
-from .document_loader import DocumentLoader, Document
-from .chunker import TextChunker, TextChunk
+
+INDEX_FORMAT_VERSION = 1
+
+
+class IndexLoadError(Exception):
+    """Raised when a saved index exists but cannot be used."""
 
 
 @dataclass
@@ -52,7 +58,7 @@ class FAISSStore:
         
         # Load existing index if available
         if persist_directory:
-            self._try_load()
+            self._load_if_present()
     
     def _ensure_faiss(self):
         """Ensure FAISS is imported and available."""
@@ -60,11 +66,11 @@ class FAISSStore:
             try:
                 import faiss
                 self._faiss = faiss
-            except ImportError:
+            except ImportError as e:
                 raise ImportError(
                     "FAISS is required for vector storage. "
                     "Install it with: pip install faiss-cpu"
-                )
+                ) from e
     
     def _create_index(self, dimension: int):
         """Create a new FAISS index."""
@@ -94,7 +100,7 @@ class FAISSStore:
             return 0
         
         sources = sources or [""] * len(texts)
-        metadatas = metadatas or [{}] * len(texts)
+        metadatas = metadatas or [{} for _ in texts]
         
         # Generate embeddings
         embeddings = self.embedder.embed_texts(texts)
@@ -107,7 +113,7 @@ class FAISSStore:
         self._index.add(embeddings.astype(np.float32))
         
         # Store document data
-        for text, source, metadata in zip(texts, sources, metadatas):
+        for text, source, metadata in zip(texts, sources, metadatas, strict=True):
             self._documents.append({
                 "content": text,
                 "source": source,
@@ -185,7 +191,7 @@ class FAISSStore:
         scores, indices = self._index.search(query_embedding, k)
         
         results = []
-        for score, idx in zip(scores[0], indices[0]):
+        for score, idx in zip(scores[0], indices[0], strict=True):
             if idx == -1:  # FAISS returns -1 for empty slots
                 continue
             
@@ -261,43 +267,60 @@ class FAISSStore:
         directory = directory or self.persist_directory
         if not directory:
             raise ValueError("No directory specified for saving")
+        if self._index is None:
+            raise ValueError("Nothing to save: the store is empty")
         
         self._ensure_faiss()
         
-        path = Path(directory)
-        path.mkdir(parents=True, exist_ok=True)
-        
-        # Save FAISS index
-        if self._index is not None:
-            index_path = path / f"{self.store_id}_index.faiss"
-            self._faiss.write_index(self._index, str(index_path))
-        
-        # Save documents
-        docs_path = path / f"{self.store_id}_documents.pkl"
-        with open(docs_path, "wb") as f:
-            pickle.dump(self._documents, f)
+        index_path, docs_path = self._paths(directory)
+        index_path.parent.mkdir(parents=True, exist_ok=True)
+        self._faiss.write_index(self._index, str(index_path))
+        payload = {
+            "version": INDEX_FORMAT_VERSION,
+            "embedding_model": self._embedding_model,
+            "documents": self._documents,
+        }
+        docs_path.write_text(json.dumps(payload), encoding="utf-8")
     
-    def _try_load(self):
-        """Try to load existing index from persist_directory."""
-        if not self.persist_directory:
+    @property
+    def _embedding_model(self) -> Optional[str]:
+        return getattr(self.embedder, "model_name", None)
+    
+    def _paths(self, directory: str) -> tuple[Path, Path]:
+        base = Path(directory)
+        return base / f"{self.store_id}_index.faiss", base / f"{self.store_id}_documents.json"
+    
+    def _load_if_present(self):
+        """Load a saved index. Raises IndexLoadError if it exists but is unusable."""
+        index_path, docs_path = self._paths(self.persist_directory)
+        if not index_path.exists():
             return
+        if not docs_path.exists():
+            raise IndexLoadError(
+                f"{index_path} has no {docs_path.name}. Indexes saved by older versions used "
+                "pickle, which can run code when opened; rebuild with from_directory()."
+            )
         
-        path = Path(self.persist_directory)
-        index_path = path / f"{self.store_id}_index.faiss"
-        docs_path = path / f"{self.store_id}_documents.pkl"
-        
-        if not index_path.exists() or not docs_path.exists():
-            return
-        
+        self._ensure_faiss()
         try:
-            self._ensure_faiss()
-            
-            self._index = self._faiss.read_index(str(index_path))
-            
-            with open(docs_path, "rb") as f:
-                self._documents = pickle.load(f)
-        except Exception as e:
-            print(f"Warning: Failed to load existing index: {e}")
+            payload = json.loads(docs_path.read_text(encoding="utf-8"))
+            documents, version = payload["documents"], payload["version"]
+            model = payload["embedding_model"]
+            index = self._faiss.read_index(str(index_path))
+        except (ValueError, KeyError, TypeError, RuntimeError) as e:
+            raise IndexLoadError(f"Could not read the index in {index_path.parent}: {e}") from e
+        
+        if version != INDEX_FORMAT_VERSION:
+            raise IndexLoadError(f"Unsupported index version {version}; rebuild the index")
+        if model != self._embedding_model:
+            raise IndexLoadError(
+                f"Index was built with embedding model {model}, not {self._embedding_model}"
+            )
+        if index.ntotal != len(documents):
+            raise IndexLoadError(
+                f"Index has {index.ntotal} vectors but {len(documents)} documents; rebuild it"
+            )
+        self._index, self._documents = index, documents
     
     def clear(self):
         """Clear all documents from the store."""
@@ -320,7 +343,11 @@ class FAISSStore:
         persist_directory: Optional[str] = None,
     ) -> "FAISSStore":
         """
-        Create a FAISSStore from a directory of documents.
+        Build a FAISSStore from a directory of documents.
+        
+        Always builds from scratch and replaces any index already saved in
+        persist_directory. To reuse a saved index, call
+        FAISSStore(store_id=..., persist_directory=...).
         
         Args:
             directory_path: Path to directory containing documents
@@ -336,8 +363,8 @@ class FAISSStore:
         store = cls(
             store_id=store_id,
             embedder=embedder,
-            persist_directory=persist_directory,
         )
+        store.persist_directory = persist_directory  # set late: do not load the old index
         
         # Load documents
         loader = DocumentLoader()
@@ -365,7 +392,7 @@ class FAISSStore:
         store.add_chunks(all_chunks)
         
         # Persist if directory specified
-        if persist_directory:
+        if persist_directory and all_chunks:
             store.save()
         
         return store

@@ -1,46 +1,77 @@
 # Architecture
 
-This describes the code as it is today. Planned changes are in [ROADMAP.md](ROADMAP.md).
+## The loop
+
+```
+query
+  -> infer          every agent answers alone                  AgentAnswer
+  -> run_argument   critics review answers they did not write  CritiqueReport -> Critique
+  -> revise         authors accept or rebut each critique      Revision
+     (repeat for `rounds`, stop early if nothing changed)
+  -> Judge.decide   rules on every critique, final answer      Verdict -> Ruling
+  = DebateRun       all of the above, plus every model call
+```
 
 ## Modules
 
 | Module | Responsibility |
 |---|---|
-| `amar/providers` | `LLMProvider` protocol: messages in, raw text and token usage out. `OpenAIProvider` is the only implementation. |
-| `amar/io/schemas.py` | Pydantic models: `AgentAnswer`, `Critique`, and the currently unused `CritiquePacket` and `Verdict` |
-| `amar/io/parsing.py` | `parse_structured()`: turns model text into a schema instance or raises `ParseError` |
-| `amar/core/agent.py` | `Agent`: prompt, provider, optional memory, optional retrieval. Two operations: `answer()` and `critique()` |
-| `amar/core/inference.py` | `infer()`: calls each agent in turn and collects `InferenceResults` |
-| `amar/core/argument.py` | `run_argument()`: every agent critiques every other agent's successful answer |
-| `amar/core/memory.py` | `Memory` (private) and `SharedMemory` (pooled, attributed by agent) |
-| `amar/RAG` | Document loading, chunking, embedding and FAISS search |
-| `amar/observability` | Loggers under the `amar` namespace |
+| `amar/core/debate.py` | `Debate` and `DebateRun`: the loop and its result |
+| `amar/core/agent.py` | `Agent`: answer, critique, revise. Also checks quotes. |
+| `amar/core/judge.py` | `Judge` |
+| `amar/core/inference.py`, `argument.py` | The answer and critique phases |
+| `amar/core/calls.py` | `CallLog`: records every model call, enforces the budget, retries invalid replies |
+| `amar/core/prompts.py` | All prompt text |
+| `amar/core/memory.py` | Private and shared conversation memory |
+| `amar/io` | Schemas and the parser |
+| `amar/providers` | `LLMProvider` protocol and `OpenAIProvider` |
+| `amar/RAG` | Optional retrieval. `amar/core` never imports it. |
 
-`amar/core` does not import `amar/RAG`. Any object with a `search(query, k)` method that returns
-results with `content` and `source` attributes works as a `rag_store`.
+## Design decisions
 
-## One run
+**Drafts are separate from results.** A model fills in a small draft (`AnswerDraft`, `CritiqueDraft`).
+The library copies it into a result and adds identity, sources and status itself. Model output therefore
+cannot mark itself as failed, claim a source or impersonate another agent.
 
-1. `infer(agents, query)` calls `agent.answer(query)` one agent at a time. A `ProviderError` or a
-   parse failure yields an `AgentAnswer` with `failed=True`.
-2. `run_argument(agents, answers)` makes up to `N * (N - 1)` sequential `critique()` calls, skipping
-   self-critique and failed answers. A critique whose provider call fails is logged and dropped.
-3. The caller joins answers and critiques into a string and passes it to a judge agent's `answer()`.
-   This step is in the example, not the library.
+**A failure never looks like a result.** Each result type has a `failed` flag. Critics must return an
+explicit empty list to say "no issues", so an unreadable reply cannot be mistaken for approval or for a
+criticism.
 
-Agents do not revise their answers after being critiqued.
+**An answer changes only when a critique is accepted.** Studies find that agents in debates often abandon
+correct answers to agree with peers. Here an agent must name the critique that persuaded it, and the
+library discards a rewrite that comes with no acceptance. This makes drift visible. It does not prove
+that the accepted critique was right.
 
-## Prompt layout
+**Quotes are checked, not trusted.** The library compares each quote with the answer, ignoring case,
+spacing and quotation-mark style. A quote that is not found is flagged to the author and the judge. The
+critique is kept, because the point may stand even when the quote is inexact.
 
-`Agent._build_system()` puts the role prompt, memory, retrieved passages, extra context and response
-format into one **system** message. `answer()` sends the query as the user message. `critique()` sends
-the rules and the target's answer as the user message.
+**Reviewers do not see names or confidence.** Critics, authors and the judge see content only. The judge
+sees numbered answers. This follows evidence that models defer to identity; the effect in AMAR has not
+been measured. A role can still show through an answer's own wording.
 
-## Design rules to keep
+**Independence is enforced.** `infer()` reads all memory before the first call and writes after the last.
+Critics do not use memory, since a shared pool could contain other agents' answers.
 
-- Providers return raw text. Only `parse_structured()` interprets it.
-- Each call asks for exactly one schema.
-- Each operation retrieves from documents once.
-- The library logs under `amar` and never configures the root logger.
-- Failures are explicit values or typed errors, never plausible-looking results.
-  [Gaps C2, C4 and C7](GAP_ANALYSIS.md#1-correctness-defects) break this rule today.
+**Instructions and data are separate.** The system message holds only the role, task and format.
+Questions, documents, answers and critiques go in the user message inside marked blocks. The end marker
+contains a hash of the content, so text cannot close its own block. This lowers the risk of prompt
+injection but does not remove it.
+
+**Every call goes through `CallLog`.** That makes the trace complete and gives the budget one place to
+act. One call and 20% of tokens are held back so that a debate cut short can still reach a verdict.
+
+**Threads, not async.** The work is waiting on the network, threads keep the API synchronous, and
+providers only need to be thread-safe. Results keep their input order. Order in the trace can vary between
+runs.
+
+**Saved indexes use JSON, not pickle.** Opening a pickle file can run code. Old pickle indexes are refused
+with an instruction to rebuild. FAISS still parses its own binary file, so open indexes only from sources
+you trust.
+
+## Known limits
+
+- The same seed does not guarantee the same output; that depends on the backend.
+- Quote checking confirms that text appears in the answer. It says nothing about whether the criticism is
+  correct.
+- In later rounds, critics see revised answers but not earlier rebuttals, so they can repeat a point.

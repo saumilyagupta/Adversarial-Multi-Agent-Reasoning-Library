@@ -1,304 +1,75 @@
-# Core Module
+# Core API
 
-The `core` package is the public API for creating agents and running multi-agent adversarial reasoning pipelines.
+`Debate` runs the whole loop. Use the parts below it to build a different one.
 
-## Quick Start
-
-```python
-from amar.providers import OpenAIProvider
-from amar.core.agent import Agent
-from amar.core.inference import infer
-from amar.core.argument import run_argument
-
-provider = OpenAIProvider(
-    model="Qwen/Qwen2.5-7B-Instruct",
-    base_url="http://127.0.0.1:8010/v1",
-    api_key="EMPTY",
-)
-
-agents = [
-    Agent(prompt="You are a conservative analyst.", provider=provider, name="cons"),
-    Agent(prompt="You are an optimistic strategist.", provider=provider, name="opt"),
-]
-
-# Phase 1: Independent answers
-answers = infer(agents, "Should we migrate to microservices?", seed=0)
-
-# Phase 2: Structured critique
-critiques = run_argument(agents, answers, seed=0)
-
-# Best answer by confidence
-print(answers.best().raw_answer)
-```
-
-## Components
-
-### Agent
-
-Creates an agent with a fixed system prompt and an LLM provider.
+## Debate
 
 ```python
-from amar.core.agent import Agent
-
-Agent(
-    prompt: str,                         # System prompt defining role/perspective
-    provider,                            # e.g. OpenAIProvider(...)
-    *,
-    memory: bool = False,                # Enable private conversation memory
-    shared_memory: SharedMemory = None,  # Use a shared memory pool instead
-    rag_store=None,                      # Pre-built FAISSStore for retrieval
-    rag_k: int = 5,                      # Number of RAG chunks to retrieve
-    agenttype: str = "default",          # 'default', 'judge', etc.
-    name: str = None,                    # Auto-generated if omitted
-)
+Debate(
+    agents,                 # list[Agent]
+    judge,                  # Judge
+    critics=None,           # list[Agent]; default: the agents review each other
+    rounds=1,               # critique and revision rounds; 0 goes straight to the judge
+    rules=DEFAULT_RULES,    # instructions for critics
+    budget=None,            # Budget(max_tokens=..., max_calls=...)
+    max_workers=4,          # concurrent model calls
+).run(query, seed=None)     # -> DebateRun
 ```
 
-**Operations:**
+A debate ends early if a round changes no answer. All participant names must be unique.
+
+| `DebateRun` field | Contents |
+|---|---|
+| `verdict` | `final_answer`, `reasoning`, `confidence`, `rulings`, `contributing_agents`, `sources`, `failed`, `error` |
+| `initial_answers`, `final_answers` | `AgentAnswer` lists from before and after the rounds |
+| `rounds` | For each round, the critics' `reports` and the authors' `revisions` |
+| `critiques` | All critiques from all rounds |
+| `calls`, `usage` | One record per model call, and total tokens |
+| `budget_exhausted` | True if the budget prevented a call |
+
+`run.save(path)` and `DebateRun.load(path)` write and read JSON.
+
+**Failures do not raise.** Check `failed` on verdicts, answers, reports and revisions.
+Configuration mistakes raise `ValueError`.
+
+**Budget.** `max_calls` is exact, with one call held back for the judge. For `max_tokens`, the debate
+stops at 80% to leave room for the judge. Tokens are only known after a call, so calls in progress can
+exceed the limit. If they use all of it, the judge does not run. Backends that report no usage get an
+estimate, marked `tokens_estimated`.
+
+## Agent
 
 ```python
-# Get a structured answer
-result: AgentAnswer = agent.answer(query, context="", *, seed=None)
-
-# Critique another agent's answer
-critique: Critique = agent.critique(target, rules, *, topic="", seed=None)
+Agent(prompt, provider, name=None, temperature=None, max_tokens=None,
+      memory=False, shared_memory=None, rag_store=None, rag_k=5)
 ```
 
-**`AgentAnswer` fields:**
+| Method | Returns |
+|---|---|
+| `answer(query, context="")` | `AgentAnswer` |
+| `critique(question, target, rules=...)` | `CritiqueReport`; no critiques and `failed=False` means no issues found |
+| `revise(question, own_answer, critiques)` | `Revision`; the answer changes only if a critique is accepted |
 
-| Field | Type | Description |
-|---|---|---|
-| `agent_id` | `str` | ID of the responding agent |
-| `raw_answer` | `str` | The agent's answer text |
-| `confidence` | `float` | Self-reported confidence (0–1) |
-| `reasoning` | `str` | Chain-of-thought explanation |
-| `sources` | `list[str]` | RAG source references (empty if no RAG) |
-| `assumptions` | `list[str]` | Stated assumptions |
-| `failed` | `bool` | `True` if the call failed or parsing errored |
+These three raise `ProviderError` if the model call fails. Unparseable output is retried once and then
+returned with `failed=True`.
 
-**Example:**
+`rag_store` can be any object with `search(query, k)` returning items that have `content` and `source`.
 
-```python
-from amar.providers import OpenAIProvider
-from amar.core.agent import Agent
+## Judge
 
-provider = OpenAIProvider(model="Qwen/Qwen2.5-7B-Instruct",
-                          base_url="http://127.0.0.1:8010/v1", api_key="EMPTY")
+`Judge(provider, prompt=..., name="judge").decide(query, answers, critiques, responses)` returns a
+`Verdict` with exactly one ruling per critique. It never raises for a failed call.
 
-agent = Agent(prompt="You are a domain expert.", provider=provider, name="expert")
+## Building blocks
 
-result = agent.answer("What is the best approach for distributed caching?")
-print(result.raw_answer)
-print(f"Confidence: {result.confidence:.0%}")
-```
+- `infer(agents, query)` returns `InferenceResults`: independent answers in agent order.
+- `run_argument(critics, results)` returns `ArgumentResults`: iterates over critiques, with `.reports`,
+  `.failures` and `.for_target(name)`.
+- `critic_panel(provider)` returns logic, fact and completeness critics.
+- `Memory` and `SharedMemory` hold earlier exchanges. `Debate` stores each agent's final answer.
 
----
+## Writing a provider
 
-### infer()
-
-Runs all agents on the same query, one after another, and returns a unified result set.
-
-```python
-from amar.core.inference import infer
-
-results: InferenceResults = infer(
-    agents: list[Agent],
-    query: str,
-    context: str = "",
-    *,
-    seed: int = None,
-)
-```
-
-**`InferenceResults`** is iterable and indexable:
-
-```python
-# Iterate
-for answer in results:
-    print(f"{answer.agent_id}: {answer.raw_answer}")
-
-# Index by position
-first = results[0]
-
-# Index by agent id
-cons_answer = results["cons"]
-
-# Highest-confidence non-failed answer
-best = results.best()
-```
-
-**Example:**
-
-```python
-answers = infer(agents, "Should we adopt GraphQL?", seed=0)
-print(answers.best().raw_answer)
-```
-
----
-
-### run_argument()
-
-Each agent critiques every other agent's non-failed answer, returning a flat list of `Critique` objects.
-
-```python
-from amar.core.argument import run_argument
-
-critiques: list[Critique] = run_argument(
-    agents: list[Agent],
-    prior: InferenceResults,
-    rules: str = DEFAULT_RULES,
-    *,
-    topic: str = "",
-    seed: int = None,
-)
-```
-
-**`Critique` fields:**
-
-| Field | Type | Description |
-|---|---|---|
-| `critic_agent_id` | `str` | Agent that produced the critique |
-| `target_agent_id` | `str` | Agent whose answer was critiqued |
-| `issue_type` | `IssueType` | One of `logical`, `factual`, `completeness` |
-| `description` | `str` | Detailed description of the issue |
-| `severity` | `str` | `low`, `medium`, `high`, or `critical` |
-| `suggested_fix` | `str` | Suggested improvement |
-| `evidence` | `str` | Evidence supporting the critique |
-
-**Example:**
-
-```python
-critiques = run_argument(agents, answers, seed=0)
-for c in critiques:
-    print(f"{c.critic_agent_id} → {c.target_agent_id}: [{c.issue_type}] {c.description}")
-```
-
----
-
-## Memory
-
-### Private Memory
-
-Each agent maintains its own conversation history when `memory=True`:
-
-```python
-from amar.providers import OpenAIProvider
-from amar.core.agent import Agent
-
-provider = OpenAIProvider(model="...", base_url="...", api_key="...")
-
-agent = Agent(
-    prompt="You are a research assistant.",
-    provider=provider,
-    memory=True,
-    name="researcher",
-)
-
-agent.answer("What is Python?")
-agent.answer("What are its main strengths?")  # history injected into context
-```
-
-### Shared Memory
-
-Multiple agents share the same memory pool via `SharedMemory`:
-
-```python
-from amar.core.memory import SharedMemory
-from amar.core.agent import Agent
-
-shared = SharedMemory()
-
-agent_a = Agent(prompt="You are a researcher.", provider=provider,
-                shared_memory=shared, name="researcher")
-agent_b = Agent(prompt="You are a reviewer.", provider=provider,
-                shared_memory=shared, name="reviewer")
-
-# Both agents read and write to the same history
-agent_a.answer("Describe the key findings.")
-agent_b.answer("Challenge those findings.")  # sees agent_a's prior exchange
-```
-
----
-
-## Complete Pipeline Example
-
-```python
-from amar.providers import OpenAIProvider
-from amar.core.agent import Agent
-from amar.core.inference import infer
-from amar.core.argument import run_argument
-
-provider = OpenAIProvider(
-    model="Qwen/Qwen2.5-7B-Instruct",
-    base_url="http://127.0.0.1:8010/v1",
-    api_key="EMPTY",
-)
-
-agents = [
-    Agent(prompt="You are a conservative analyst.", provider=provider, name="cons"),
-    Agent(prompt="You are an optimistic strategist.", provider=provider, name="opt"),
-    Agent(prompt="You are a risk-aware engineer.", provider=provider, name="eng"),
-]
-
-query = "Should we rewrite the backend in Rust?"
-
-# Phase 1: independent answers
-answers = infer(agents, query, seed=0)
-
-# Phase 2: adversarial critique
-critiques = run_argument(agents, answers, seed=0)
-
-# Phase 3: judge synthesis (optional)
-judge = Agent(
-    prompt="You are the final evaluator. Synthesise all answers and critiques.",
-    provider=provider,
-    agenttype="judge",
-    name="judge",
-)
-
-context = "\n".join(
-    f"[{a.agent_id}] {a.raw_answer}" for a in answers
-)
-context += "\n" + "\n".join(
-    f"[critique] {c.critic_agent_id}→{c.target_agent_id}: {c.description}"
-    for c in critiques
-)
-verdict = judge.answer(query, context=context, seed=0)
-print(verdict.raw_answer)
-```
-
----
-
-## RAG Integration
-
-Attach a pre-built `FAISSStore` to provide document context at query time:
-
-```python
-from amar.providers import OpenAIProvider
-from amar.core.agent import Agent
-from amar.RAG.faiss_store import FAISSStore
-
-provider = OpenAIProvider(model="...", base_url="...", api_key="...")
-
-store = FAISSStore.from_directory("./docs/", store_id="domain")
-
-agent = Agent(
-    prompt="You are a domain expert.",
-    provider=provider,
-    rag_store=store,
-    rag_k=5,
-    name="rag_expert",
-)
-
-result = agent.answer("What does the specification say about rate limits?")
-print(result.sources)   # list of source references from retrieved chunks
-```
-
-**Supported file types:** `.pdf` (requires PyPDF2), `.txt`, `.md` / `.markdown`.
-
----
-
-## See Also
-
-- Root README: `../../README.md`
-- Architecture: `../../docs/ARCHITECTURE.md`
-- Known gaps: `../../docs/GAP_ANALYSIS.md`
+Implement `complete(messages, *, temperature, seed, response_format, max_tokens) -> Completion`. It must
+be safe to call from several threads and raise `ProviderError` on failure. `None` means the backend's
+default. An optional `model` attribute is recorded in the trace.

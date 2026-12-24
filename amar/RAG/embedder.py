@@ -1,6 +1,8 @@
 """Embedding generation using sentence-transformers."""
 
-from typing import Optional, Union
+import threading
+from typing import Optional
+
 import numpy as np
 
 
@@ -32,23 +34,27 @@ class Embedder:
         self.normalize_embeddings = normalize_embeddings
         self._model = None
         self._embedding_dimension = None
+        # Agents search concurrently and may share one embedder.
+        self._lock = threading.RLock()
     
     def _load_model(self):
         """Lazy load the model."""
+        with self._lock:
+            self._load_model_locked()
+
+    def _load_model_locked(self):
         if self._model is None:
             try:
                 from sentence_transformers import SentenceTransformer
-            except ImportError:
+            except ImportError as e:
                 raise ImportError(
                     "sentence-transformers is required for embedding generation. "
                     "Install it with: pip install sentence-transformers"
-                )
+                ) from e
             
-            self._model = SentenceTransformer(
-                self.model_name,
-                device=self.device
-            )
-            self._embedding_dimension = self._model.get_sentence_embedding_dimension()
+            model = SentenceTransformer(self.model_name, device=self.device)
+            self._embedding_dimension = model.get_sentence_embedding_dimension()
+            self._model = model
     
     @property
     def embedding_dimension(self) -> int:
@@ -68,11 +74,12 @@ class Embedder:
         """
         self._load_model()
         
-        embedding = self._model.encode(
-            text,
-            normalize_embeddings=self.normalize_embeddings,
-            convert_to_numpy=True
-        )
+        with self._lock:
+            embedding = self._model.encode(
+                text,
+                normalize_embeddings=self.normalize_embeddings,
+                convert_to_numpy=True
+            )
         
         return embedding
     

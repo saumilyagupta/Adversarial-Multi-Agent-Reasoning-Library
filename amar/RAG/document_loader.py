@@ -1,9 +1,13 @@
 """Document loader for various file formats (PDF, TXT, MD)."""
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
-from dataclasses import dataclass
+
+from amar.observability.logging import get_logger
+
+logger = get_logger("rag")
 
 
 @dataclass
@@ -26,7 +30,7 @@ class DocumentLoader:
     def _check_pdf_support(self) -> bool:
         """Check if PDF support is available."""
         try:
-            import PyPDF2  # noqa: F401
+            import pypdf  # noqa: F401
             return True
         except ImportError:
             return False
@@ -88,14 +92,14 @@ class DocumentLoader:
         else:
             file_iter = path.glob("*")
         
-        for file_path in file_iter:
+        for file_path in sorted(file_iter):
             if file_path.is_file() and file_path.suffix.lower() in self.SUPPORTED_EXTENSIONS:
                 try:
                     doc = self.load_file(str(file_path))
                     if doc:
                         documents.append(doc)
                 except Exception as e:
-                    print(f"Warning: Failed to load {file_path}: {e}")
+                    logger.warning("Failed to load %s: %s", file_path, e)
         
         return documents
     
@@ -103,19 +107,19 @@ class DocumentLoader:
         """Load content from a PDF file."""
         if not self._pdf_available:
             raise ImportError(
-                "PyPDF2 is required for PDF support. "
-                "Install it with: pip install PyPDF2"
+                "pypdf is required for PDF support. "
+                "Install it with: pip install pypdf"
             )
         
-        import PyPDF2
+        import pypdf
         
         content_parts = []
         
         with open(path, "rb") as f:
-            reader = PyPDF2.PdfReader(f)
+            reader = pypdf.PdfReader(f)
             num_pages = len(reader.pages)
             
-            for page_num, page in enumerate(reader.pages):
+            for page in reader.pages:
                 text = page.extract_text()
                 if text:
                     content_parts.append(text)

@@ -1,47 +1,47 @@
-"""Adversarial Multi-Agent Reasoning — example pipeline (new amar API)."""
+"""Run one debate against an OpenAI-compatible endpoint.
 
-from amar.providers import OpenAIProvider
-from amar.core.agent import Agent
-from amar.core.inference import infer
-from amar.core.argument import run_argument
+    AMAR_BASE_URL   default http://127.0.0.1:8010/v1
+    AMAR_MODEL      default Qwen/Qwen2.5-7B-Instruct
+    AMAR_API_KEY    default EMPTY
+"""
 
-PROVIDER = OpenAIProvider(
-    model="Qwen/Qwen2.5-7B-Instruct",
-    base_url="http://127.0.0.1:8010/v1",
-    api_key="EMPTY",
+import os
+
+from amar import Agent, Budget, Debate, Judge, OpenAIProvider
+
+QUERY = (
+    "Should a mid-size software company migrate from a monolith to microservices? "
+    "Consider technical, business and organisational factors."
 )
 
-AGENTS = [
-    Agent(prompt="You are a conservative, risk-averse analyst.", provider=PROVIDER, name="conservative"),
-    Agent(prompt="You are an optimistic, growth-oriented strategist.", provider=PROVIDER, name="optimistic"),
-    Agent(prompt="You are a senior technical architect.", provider=PROVIDER, name="technical"),
-]
 
-JUDGE = Agent(prompt="You are the final judge. Synthesize the best answer.",
-              provider=PROVIDER, agenttype="judge", name="judge")
-
-
-def main():
-    query = ("Should a mid-size software company migrate from a monolith to "
-             "microservices? Consider technical, business, organizational factors.")
-
-    print("PHASE 1: Independent answers")
-    answers = infer(AGENTS, query, seed=0)
-    for r in answers:
-        print(f"[{r.agent_id}] conf={r.confidence:.0%} failed={r.failed}: {r.raw_answer[:120]}")
-
-    print("\nPHASE 2: Argument")
-    critiques = run_argument(AGENTS, answers, seed=0)
-    for c in critiques:
-        print(f"[{c.critic_agent_id} -> {c.target_agent_id}] {c.severity.value}: {c.description[:100]}")
-
-    print("\nPHASE 3: Judge")
-    context = "\n".join(
-        [f"{r.agent_id}: {r.raw_answer}" for r in answers if not r.failed]
-        + [f"CRITIQUE {c.critic_agent_id}->{c.target_agent_id}: {c.description}" for c in critiques]
+def main() -> None:
+    provider = OpenAIProvider(
+        model=os.environ.get("AMAR_MODEL", "Qwen/Qwen2.5-7B-Instruct"),
+        base_url=os.environ.get("AMAR_BASE_URL", "http://127.0.0.1:8010/v1"),
+        api_key=os.environ.get("AMAR_API_KEY", "EMPTY"),
     )
-    verdict = JUDGE.answer(query, context=context, seed=0)
-    print(f"\nFINAL (conf={verdict.confidence:.0%}):\n{verdict.raw_answer}")
+    debate = Debate(
+        agents=[
+            Agent("You are a risk-averse analyst.", provider, name="conservative"),
+            Agent("You are a growth-oriented strategist.", provider, name="optimistic"),
+            Agent("You are a senior software architect.", provider, name="technical"),
+        ],
+        judge=Judge(provider),
+        budget=Budget(max_calls=30),
+    )
+    run = debate.run(QUERY)
+
+    for critique in run.critiques:
+        print(f"{critique.id} {critique.critic_agent_id} -> {critique.target_agent_id} "
+              f"[{critique.severity.value}] {critique.description}")
+    for ruling in run.verdict.rulings:
+        print(f"{ruling.critique_id}: {ruling.decision.value}. {ruling.reason}")
+    if run.verdict.failed:
+        print(f"\nNo verdict: {run.verdict.error}")
+    else:
+        print(f"\n{run.verdict.final_answer}")
+    print(f"\n{len(run.calls)} calls, {run.usage.total_tokens} tokens")
 
 
 if __name__ == "__main__":

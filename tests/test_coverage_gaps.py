@@ -2,11 +2,11 @@
 """Focused tests to cover uncovered branches in agent.py and inference.py."""
 
 import pytest
-from amar.core.agent import Agent
-from amar.core.inference import InferenceResults, infer
-from amar.core.memory import Memory, SharedMemory
-from amar.io.schemas import AgentAnswer, IssueType
 
+from amar.core.agent import Agent
+from amar.core.inference import InferenceResults
+from amar.core.memory import Memory, SharedMemory
+from amar.io.schemas import AgentAnswer
 
 # ---------------------------------------------------------------------------
 # Agent: memory injection (lines 60, 62, 84, 113)
@@ -14,7 +14,7 @@ from amar.io.schemas import AgentAnswer, IssueType
 # agent.py uses `is not None` checks for both _memory and _shared_memory, so
 # memory is written on every call regardless of whether history is empty.
 # The tests below pre-populate memory before calling answer() to exercise the
-# context-injection paths (history present → injected into system prompt) as
+# context-injection paths (history present → injected into user message) as
 # well as the entry-append paths.
 # ---------------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ class TestAgentMemoryInjection:
         assert isinstance(agent._memory, Memory)
 
     def test_memory_context_injected_when_prepopulated(self, fake_provider_factory):
-        """When memory already has entries, context is injected into the system prompt."""
+        """When memory already has entries, context is injected into the user message."""
         provider = fake_provider_factory([
             '{"agent_id":"a","raw_answer":"New answer","confidence":0.9}',
         ])
@@ -41,10 +41,10 @@ class TestAgentMemoryInjection:
 
         agent.answer("New question")
 
-        system = provider.calls[0]["messages"][0]["content"]
-        assert "Previous question" in system
-        assert "Previous answer" in system
-        assert "Previous Conversation" in system
+        user = provider.calls[0]["messages"][1]["content"]
+        assert "Previous question" in user
+        assert "Previous answer" in user
+        assert "Previous Conversation" in user
 
     def test_memory_add_called_when_memory_is_truthy(self, fake_provider_factory):
         """When memory is non-empty (truthy), answer() appends a new entry."""
@@ -80,21 +80,21 @@ class TestAgentMemoryInjection:
         assert agent._shared_memory is shared
 
     def test_no_memory_context_when_memory_empty(self, fake_provider_factory):
-        """Empty memory (no history) produces no context injection in the system prompt."""
+        """Empty memory (no history) produces no context injection."""
         provider = fake_provider_factory([
             '{"agent_id":"a","raw_answer":"Answer","confidence":0.8}',
         ])
         agent = Agent(prompt="p", provider=provider, memory=True, name="a")
         agent.answer("Q")
-        system = provider.calls[0]["messages"][0]["content"]
-        assert "Previous Conversation" not in system
+        user = provider.calls[0]["messages"][1]["content"]
+        assert "Previous Conversation" not in user
 
 
 # ---------------------------------------------------------------------------
 # Agent: shared_memory injection (lines 60, 111)
 #
 # Tests below pre-populate shared memory before calling answer() to exercise
-# the context-injection paths (history present → injected into system prompt)
+# the context-injection paths (history present → injected into user message)
 # and the entry-append paths.
 # ---------------------------------------------------------------------------
 
@@ -109,7 +109,7 @@ class TestAgentSharedMemory:
         assert agent._shared_memory is shared
 
     def test_shared_memory_context_injected_when_prepopulated(self, fake_provider_factory):
-        """When shared memory has entries, context appears in the system prompt."""
+        """When shared memory has entries, context appears in the user message."""
         shared = SharedMemory()
         # Pre-populate shared memory to exercise the context-injection path
         shared.add("Prior question", "Prior response", agent_id="other_agent")
@@ -120,10 +120,10 @@ class TestAgentSharedMemory:
         agent = Agent(prompt="p", provider=provider, shared_memory=shared, name="a")
         agent.answer("My question")
 
-        system = provider.calls[0]["messages"][0]["content"]
-        assert "Prior question" in system
-        assert "Prior response" in system
-        assert "Shared Conversation History" in system
+        user = provider.calls[0]["messages"][1]["content"]
+        assert "Prior question" in user
+        assert "Prior response" in user
+        assert "Shared Conversation History" in user
 
     def test_shared_memory_add_called_when_truthy(self, fake_provider_factory):
         """When shared memory is non-empty (truthy), answer() appends to it."""
@@ -173,8 +173,8 @@ class TestAgentSharedMemory:
 # ---------------------------------------------------------------------------
 
 class TestAgentExtraContext:
-    def test_extra_context_appended_to_system_prompt(self, fake_provider_factory):
-        """Non-empty context= argument in answer() is added to the system prompt."""
+    def test_extra_context_appended_to_user_message(self, fake_provider_factory):
+        """Non-empty context= argument in answer() is added to the user message."""
         provider = fake_provider_factory([
             '{"agent_id":"a","raw_answer":"Answer","confidence":0.8}',
         ])
@@ -182,11 +182,11 @@ class TestAgentExtraContext:
 
         agent.answer("Q", context="This is additional context.")
 
-        system = provider.calls[0]["messages"][0]["content"]
-        assert "This is additional context." in system
+        user = provider.calls[0]["messages"][1]["content"]
+        assert "This is additional context." in user
 
     def test_empty_context_not_appended(self, fake_provider_factory):
-        """Empty context= (default) does not add extra content to system prompt."""
+        """Empty context= (default) does not add a context block."""
         provider = fake_provider_factory([
             '{"agent_id":"a","raw_answer":"Answer","confidence":0.8}',
         ])
@@ -194,9 +194,8 @@ class TestAgentExtraContext:
 
         agent.answer("Q")
 
-        system = provider.calls[0]["messages"][0]["content"]
-        # Only prompt and response format should be present
-        assert "Base prompt." in system
+        user = provider.calls[0]["messages"][1]["content"]
+        assert "BEGIN CONTEXT" not in user
 
 
 # ---------------------------------------------------------------------------
@@ -222,38 +221,8 @@ class TestAgentRagEmptyResults:
 
         agent.answer("query")
 
-        system = provider.calls[0]["messages"][0]["content"]
-        assert "Relevant Context from Documents" not in system
-
-
-# ---------------------------------------------------------------------------
-# Agent: critique ParseError fallback (lines 140-142)
-# ---------------------------------------------------------------------------
-
-class TestAgentCritiqueParseErrorFallback:
-    def test_critique_fallback_on_bad_json(self, fake_provider_factory):
-        from amar.io.schemas import Critique
-        provider = fake_provider_factory(["this is not valid json at all"])
-        agent = Agent(prompt="critic", provider=provider, name="c")
-        target = AgentAnswer(agent_id="other", raw_answer="Some answer", confidence=0.6)
-
-        result = agent.critique(target, rules="Be critical.")
-
-        assert isinstance(result, Critique)
-        assert result.critic_agent_id == "c"
-        assert result.target_agent_id == "other"
-        assert result.issue_type == IssueType.COMPLETENESS
-        assert "this is not valid json at all" in result.description
-
-    def test_critique_fallback_sets_correct_agent_ids(self, fake_provider_factory):
-        provider = fake_provider_factory(["not json"])
-        agent = Agent(prompt="critic", provider=provider, name="my_critic")
-        target = AgentAnswer(agent_id="my_target", raw_answer="Answer", confidence=0.7)
-
-        result = agent.critique(target, rules="r")
-
-        assert result.critic_agent_id == "my_critic"
-        assert result.target_agent_id == "my_target"
+        user = provider.calls[0]["messages"][1]["content"]
+        assert "RETRIEVED DOCUMENTS" not in user
 
 
 # ---------------------------------------------------------------------------
@@ -280,11 +249,6 @@ class TestAgentRepr:
         agent = Agent(prompt="p", provider=fake_provider_factory([]), name="my_agent")
         r = repr(agent)
         assert "my_agent" in r
-
-    def test_repr_contains_agenttype(self, fake_provider_factory):
-        agent = Agent(prompt="p", provider=fake_provider_factory([]), name="a", agenttype="critic")
-        r = repr(agent)
-        assert "critic" in r
 
     def test_repr_shows_rag_false(self, fake_provider_factory):
         agent = Agent(prompt="p", provider=fake_provider_factory([]), name="a")
@@ -405,12 +369,12 @@ class TestRunArgumentSkipsFailed:
         ])
         # Agent b would critique agent a if it could; but agent a only sees non-failed targets
         provider_a = fake_provider_factory([
-            '{"critic_agent_id":"a","target_agent_id":"b","issue_type":"logical","description":"d"}'
+            '{"issues":[{"issue_type":"logical","description":"d"}]}'
         ])
         # Agent b is failed so should produce 0 critiques against any target
         # We provide a fake provider for b that would produce a critique if called
         provider_b = fake_provider_factory([
-            '{"critic_agent_id":"b","target_agent_id":"a","issue_type":"factual","description":"d"}'
+            '{"issues":[{"issue_type":"factual","description":"d"}]}'
         ])
         agent_a = Agent(prompt="p", provider=provider_a, name="a")
         agent_b = Agent(prompt="p", provider=provider_b, name="b")
@@ -426,7 +390,7 @@ class TestRunArgumentSkipsFailed:
         assert len(critiques) == 1
         assert critiques[0].target_agent_id == "a"  # only a's answer is non-failed
 
-    def test_provider_error_in_critique_is_swallowed(self, fake_provider_factory):
+    def test_provider_error_in_critique_is_reported(self, fake_provider_factory):
         from amar.core.argument import run_argument
         from amar.providers.base import ProviderError
 
@@ -441,6 +405,6 @@ class TestRunArgumentSkipsFailed:
         agent_a = Agent(prompt="p", provider=BoomProvider(), name="a")
         agent_b = Agent(prompt="p", provider=BoomProvider(), name="b")
 
-        # Both providers will raise; run_argument should swallow and return empty list
         critiques = run_argument([agent_a, agent_b], prior, rules="Critique.")
-        assert critiques == []
+        assert len(critiques) == 0
+        assert [r.error for r in critiques.failures] == ["critique provider failed"] * 2

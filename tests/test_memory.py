@@ -1,9 +1,7 @@
 # tests/test_memory.py
 """Tests for amar.core.memory - Memory and SharedMemory classes."""
 
-import pytest
 from amar.core.memory import Memory, MemoryEntry, SharedMemory
-
 
 # ---------------------------------------------------------------------------
 # Memory

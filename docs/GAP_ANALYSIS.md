@@ -1,15 +1,22 @@
 # Gap analysis
 
-Date: 2026-12-24. Base: `phase0-foundation` at `eb283c0`.
+Found 2026-12-24 in version 0.1.0 (`phase0-foundation`). Status updated for 0.2.0.
 
-**Summary.** Phase 0 fixed the original parsing bug and left a clean base. The adversarial part, which
-is the point of the project, is still the weakest: critics never see the question, cannot report "no
-problem found", and nothing revises an answer afterwards. There is also no way to measure whether a
-debate helped. Fix those before adding features.
+| Area | Closed | Still open |
+|---|---|---|
+| Correctness | C1-C10 | none known |
+| Core idea | A1, A2, A4, A5, A6 | A3 |
+| Evidence | E2, E3 | **E1**, E4 (partly) |
+| Engineering | P1-P4, P6-P10 | P5 (reduced, not eliminated) |
+| Repository | R1 on our branches, R4 once merged | R2, R3 |
 
-**How gaps were confirmed.** *Ran* means a throwaway script with a fake provider or embedder
-reproduced the behaviour. *Read* means it follows directly from the code. No live model was called.
-The 106 existing tests pass, so none of these defects is covered by a test.
+**The most important open gap is E1:** nothing shows that a debate beats a cheaper alternative. How the
+closed gaps were solved is described in [ARCHITECTURE.md](ARCHITECTURE.md). The tables below keep the
+original findings, written in the present tense of 0.1.0.
+
+**How gaps were confirmed.** *Ran* means a throwaway script with a fake provider or embedder reproduced
+the behaviour. *Read* means it follows directly from the code. No live model was called. Each C-item now
+has a regression test.
 
 ## 1. Correctness defects
 
@@ -83,21 +90,15 @@ confidence beat both plain debate and majority vote.
 
 | ID | Gap | Detail |
 |---|---|---|
-| **R1** | Published third-party books | The GitHub repository is public, and `main` contains textbook and paper PDFs. Merging the cleanup removes them from the current tree but **not from history**. |
-| **R2** | No license file | `pyproject.toml` says MIT, but there is no `LICENSE`. Without one, others have no clear right to use the code. |
+| **R1** | Published third-party books | The public repository contained textbook and paper PDFs. History was rewritten on 2026-12-24, so no branch contains them. A pull request and a fork made before then still reference the old commits. |
+| **R2** | No license | The maintainer ruled out MIT and the metadata no longer claims it. No license is set, so others have no right to reuse the code. |
 | **R3** | Package name taken | An unrelated `amar` project is on PyPI. A release needs another distribution name. |
 | **R4** | Phase 0 never merged | `main` still holds the old broken code. |
 
-## 6. What the earlier plan got right, and what should change
+## 6. Changes from the earlier plan
 
-The [original plan](archive/2026-05-31-complete-library-design.md) correctly consolidated on one engine,
-separated providers from parsing, and called for plugin strategies. Two things should change:
-
-1. **Evaluation was Phase 4, after strategies and data generation.** It should come before strategies.
-   Otherwise there is no basis for choosing which strategies to build.
-2. **"Balanced general-purpose" does not distinguish the project.**
-   [MALLM](https://arxiv.org/abs/2509.11656) already offers 144+ debate configurations with evaluation.
-   The roadmap proposes a narrower identity.
-
-The old duplicate code was deleted before the audit that plan required. The ideas worth recovering are
-listed in the [roadmap](ROADMAP.md#ideas-to-recover-from-the-old-code).
+The [original plan](archive/2026-05-31-complete-library-design.md) correctly consolidated on one engine and
+separated providers from parsing. Two things changed: evaluation moved ahead of new strategies, because
+otherwise there is no basis for choosing them; and "balanced general-purpose" was replaced by a narrower
+identity, since [MALLM](https://arxiv.org/abs/2509.11656) already offers 144+ debate configurations with
+evaluation.

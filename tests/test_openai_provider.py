@@ -1,5 +1,8 @@
 # tests/test_openai_provider.py
-from amar.providers.base import Completion, Usage, ProviderError
+from unittest.mock import MagicMock
+
+from amar.providers.base import Completion, ProviderError, Usage
+from amar.providers.openai_provider import OpenAIProvider
 
 
 def test_completion_carries_content_and_usage():
@@ -20,8 +23,6 @@ def test_provider_error_is_exception():
 # ---------------------------------------------------------------------------
 # OpenAIProvider tests (Task 5)
 # ---------------------------------------------------------------------------
-from unittest.mock import MagicMock
-from amar.providers.openai_provider import OpenAIProvider
 
 
 def _fake_openai_response(content):
@@ -86,4 +87,14 @@ def test_openai_provider_omits_unset_optional_params():
     assert "seed" not in captured
     assert "response_format" not in captured
     assert "max_tokens" not in captured
-    assert captured["temperature"] == 0.7  # temperature always sent
+    assert "temperature" not in captured  # some models reject it
+
+
+def test_response_without_choices_is_a_provider_error():
+    import pytest
+    provider = OpenAIProvider(model="m")
+    resp = MagicMock()
+    resp.choices = []
+    provider._client.chat.completions.create = lambda **kwargs: resp
+    with pytest.raises(ProviderError, match="no choices"):
+        provider.complete([{"role": "user", "content": "hi"}])

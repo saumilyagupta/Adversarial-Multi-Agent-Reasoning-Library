@@ -1,8 +1,8 @@
 """Text chunking strategies for document processing."""
 
+import re
 from dataclasses import dataclass
 from typing import Optional
-import re
 
 
 @dataclass
