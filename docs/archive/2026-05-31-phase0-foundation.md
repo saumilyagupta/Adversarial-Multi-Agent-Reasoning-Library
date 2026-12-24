@@ -1,5 +1,7 @@
 # Phase 0 — Foundation & Correctness Implementation Plan
 
+**Status:** Archived. Implemented on `phase0-foundation`; remaining gaps are in [GAP_ANALYSIS.md](../GAP_ANALYSIS.md)
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the `src/core` engine correct, reproducible, installable, and tested, and establish the plugin seams (provider, structured I/O) the balanced-library goal requires.

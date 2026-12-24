@@ -3,7 +3,7 @@
 **Date:** 2026-05-31
 **Parent plan:** `2026-05-31-complete-library-design.md`
 **Primary goal:** D — Balanced general-purpose (clean core + extensible plugins)
-**Status:** Draft for review (brainstorming output — NOT yet approved for implementation)
+**Status:** Archived. Implemented on `phase0-foundation`; remaining gaps are in [GAP_ANALYSIS.md](../GAP_ANALYSIS.md)
 
 ---
 

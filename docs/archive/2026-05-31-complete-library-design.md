@@ -1,7 +1,7 @@
 # Adversarial Multi-Agent Reasoning Library — Complete Library Design Plan
 
 **Date:** 2026-05-31
-**Status:** Draft for review (brainstorming output — NOT yet approved for implementation)
+**Status:** Archived. Superseded by [ROADMAP.md](../ROADMAP.md)
 **Scope target:** `src/core` stack as the foundation, growing into a full library
 **Primary goal:** D — Balanced general-purpose (clean core + extensible plugins) — see §3
 

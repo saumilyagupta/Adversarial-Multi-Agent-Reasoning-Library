@@ -95,7 +95,7 @@ print(f"Confidence: {result.confidence:.0%}")
 
 ### infer()
 
-Runs all agents on the same query in parallel and returns a unified result set.
+Runs all agents on the same query, one after another, and returns a unified result set.
 
 ```python
 from amar.core.inference import infer
@@ -158,9 +158,9 @@ critiques: list[Critique] = run_argument(
 |---|---|---|
 | `critic_agent_id` | `str` | Agent that produced the critique |
 | `target_agent_id` | `str` | Agent whose answer was critiqued |
-| `issue_type` | `IssueType` | One of `logical`, `factual`, `completeness`, `relevance` |
+| `issue_type` | `IssueType` | One of `logical`, `factual`, `completeness` |
 | `description` | `str` | Detailed description of the issue |
-| `severity` | `str` | `low`, `medium`, or `high` |
+| `severity` | `str` | `low`, `medium`, `high`, or `critical` |
 | `suggested_fix` | `str` | Suggested improvement |
 | `evidence` | `str` | Evidence supporting the critique |
 
@@ -300,5 +300,5 @@ print(result.sources)   # list of source references from retrieved chunks
 ## See Also
 
 - Root README: `../../README.md`
-- COT Module: `../cot/README.md`
-- Providers: `../../amar/providers/`
+- Architecture: `../../docs/ARCHITECTURE.md`
+- Known gaps: `../../docs/GAP_ANALYSIS.md`
