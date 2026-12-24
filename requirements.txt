@@ -1,3 +1,0 @@
-# Dependencies are declared in pyproject.toml.
-# Install the package (with dev tools) in editable mode:
--e .[dev]
